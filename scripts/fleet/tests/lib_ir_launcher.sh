@@ -565,9 +565,22 @@ dock_session() {
     launch --app-supervise
 }
 launches() { cat "$STUB_FIX/launches"; }
+# settled <n> <key> — a field of the report launch <n> read once it settled.
+settled() { checkout_field "$STUB_FIX/checkouts-settled-$1" "$2"; }
+# fact <n> <branch> <fact> — what that report says of one option.
+fact() {
+    awk -v want="option=$2" -v fact="option_$3=" '
+        /^option=/ { on = ($0 == want) }
+        on && index($0, fact) == 1 { print substr($0, length(fact) + 1) }' "$STUB_FIX/checkouts-settled-$1"
+}
 
 # switch_request <text> — what the stub launcher asks the supervisor for.
 switch_request() { printf '%b' "$1" > "$STUB_FIX/request"; }
+# follow_topic — one window asks for inner's branch `topic`, the next one shows it.
+follow_topic() {
+    switch_request 'checkout=inner\nbranch=topic\n'
+    dock_session settleswitch settle
+}
 # switch_refused <label> <notice> — the request changes nothing and the next
 # window is told why.
 switch_refused() {

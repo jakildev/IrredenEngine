@@ -651,9 +651,9 @@ branch with a detached HEAD, and the supervisor writes
 equal to it>`. Later Dock launches fast-forward that HEAD to origin's branch
 under the same rules as above, and rewrite the record. This is safe for these reasons:
 
-- The other worktree has its own HEAD, index and files, and the switch and the
-  merge here write none of them. They write no local branch either, so the
-  branch it holds stays where its owner left it, with its unpushed commits.
+- The other worktree has its own HEAD, index and files, and the switches here
+  write none of them. They write no local branch either, so the branch it holds
+  stays where its owner left it, with its unpushed commits.
   Only the shared objects and origin's remote-tracking refs change, as in any
   fetch.
 - Work that is only in that worktree is not shown. The launcher says so: the
@@ -673,7 +673,14 @@ under the same rules as above, and rewrite the record. This is safe for these re
   will not follow.
 - Following only moves forward. When origin rewrites the branch, the checkout
   stays and the branch can be chosen again, which takes the new history.
-- A signal waits until the switch or merge and its record are both written.
+- A move by hand during the refresh wins. Whether HEAD is on a branch or follows
+  origin's, at which commit and by which move, is read before the fetch and again
+  as the last thing before git moves the checkout; any difference skips it with
+  "checkout changed during fetch". A branch and a follow of its namesake at one
+  commit are different. git has no move that depends on how HEAD stands, so a
+  checkout put on its branch after that last reading still goes to origin's
+  commit, but by `git switch --detach`, which writes no branch.
+- A signal waits until the switch and its record are both written.
 
 The launcher reads the result from the file `IR_SUPERVISOR_CHECKOUTS` names
 (`build-launcher/checkouts`), in the status file's `key=value` form and
@@ -1340,6 +1347,12 @@ harness (`--gui-session`), the way the voxel editor's sessions are.
     moved away and back by hand, also within one second, with a record that is damaged, names another
     branch or is a symlink, with a reflog that is missing, empty or lacks the
     move, and when origin rewrote or deleted the branch.
+  - **A move by hand during the refresh** (`test_ir_launcher_nested_moved.sh`).
+    A followed checkout is put on the local branch at the followed commit, or
+    away and back, at the fetch and after the first check: it stays where it was
+    put and the window says it changed. After the last check it goes to origin's
+    commit. The local branch stays in every case. The same for a checkout on a
+    branch that is moved to a new branch at one commit.
   - **The offers** (`test_ir_launcher_nested_offers.sh`). Order, ties, a name on
     both sides, the cap with more than 24 local branches, the default past the
     cap, a default only a local copy is left of, and each refusal in the report

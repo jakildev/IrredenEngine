@@ -384,23 +384,34 @@ quiet_git_in() {
     git_in "$dir" -c gc.auto=0 -c maintenance.auto=false "$@"
 }
 
-# fast_forward <ref> [<dir> [<followed branch>]] — a signal during the checkout
+# fast_forward <ref> [<dir> <standing>] — a signal during the checkout
 # would leave the user's tree half updated, or a followed one without its
 # record, so stop_jobs waits while $WORKER_MERGING exists.
+# A nested checkout moves only while head_standing still gives <standing>, read
+# here as the last thing before git moves it; returns 2 when it does not. A
+# followed one moves by `switch --detach`, which writes no branch: a merge would
+# write the branch HEAD is on, if HEAD came to be on one after that reading.
 # Each side writes its own file before it reads the other's, so either this
 # sees the stop or stop_jobs sees the merge. git status hides an ignored file,
 # and by default a merge replaces one the incoming revision tracks; with
 # --no-overwrite-ignore the merge stops and the file stays.
 fast_forward() {
-    local rc=0
+    local rc=0 dir="${2:-.}" standing="${3:-}" kind="" branch
+    local -a move=(merge --ff-only --no-overwrite-ignore "$1")
     : > "$WORKER_MERGING"
     if [[ -e "$WORKER_STOP" ]]; then
         rm -f "$WORKER_MERGING"
         return 1
     fi
-    quiet_git_in "${2:-.}" merge --ff-only --no-overwrite-ignore "$1" >> "$LAUNCH_LOG" 2>&1 || rc=$?
-    if (( rc == 0 )) && [[ -n "${3:-}" ]]; then
-        write_follow "$2" "$3" || say "could not record that $2 follows origin's $3"
+    read -r kind _ branch _ <<< "$standing"
+    [[ "$kind" != "follows" ]] || move=(switch --detach --no-overwrite-ignore "$1")
+    if [[ -n "$standing" && "$(head_standing "$dir")" != "$standing" ]]; then
+        rm -f "$WORKER_MERGING"
+        return 2
+    fi
+    quiet_git_in "$dir" "${move[@]}" >> "$LAUNCH_LOG" 2>&1 || rc=1
+    if (( rc == 0 )) && [[ "$kind" == "follows" ]]; then
+        write_follow "$dir" "$branch" "$1" || say "could not record that $dir follows origin's $branch"
     fi
     rm -f "$WORKER_MERGING"
     return "$rc"
@@ -520,10 +531,12 @@ follow_record() {
     printf 'branch=%s\ncommit=%s\nmove=%s\n' "$2" "$commit" "$move"
 }
 
-# write_follow <dir> <branch> — records that the detached HEAD follows origin's
-# <branch>, in one atomic replace.
+# write_follow <dir> <branch> <commit> — records that the detached HEAD follows
+# origin's <branch>, in one atomic replace. Fails unless HEAD is detached on
+# <commit>, where this script just put it.
 write_follow() {
     local file="$1/.git/$FOLLOW_RECORD"
+    [[ -z "$(branch_in "$1")" && "$(revision_in "$1")" == "$3" ]] || return 1
     { follow_record "$1" "$2" > "$file.tmp" && mv -f "$file.tmp" "$file"; } 2>/dev/null
 }
 
@@ -542,6 +555,25 @@ followed_branch() {
     record="$(follow_record "$1" "$branch")" || return 0
     printf '%s\n' "$record" | cmp -s - "$file" || return 0
     printf '%s\n' "$branch"
+}
+
+# head_standing <dir> — what a refresh may act on, in one line: `on <commit>
+# <branch>` for a HEAD on a branch, `follows <commit> <branch> <move>` for a
+# detached one with a valid record, `detached <commit>` for any other. A branch
+# and a follow of its namesake are two standings, also at one commit.
+head_standing() {
+    local branch record
+    branch="$(branch_in "$1")"
+    if [[ -n "$branch" ]]; then
+        printf 'on %s %s\n' "$(revision_in "$1")" "$branch"
+        return 0
+    fi
+    branch="$(followed_branch "$1")"
+    if [[ -n "$branch" ]] && record="$(follow_record "$1" "$branch")"; then
+        printf 'follows %s %s %s\n' "$(revision_in "$1")" "$branch" "${record##*move=}"
+    else
+        printf 'detached %s\n' "$(revision_in "$1")"
+    fi
 }
 
 # shown_branch <dir> — the branch the checkout is on or follows.
@@ -743,7 +775,7 @@ fetch_reported() {
 # same name when the tree is clean and origin is strictly ahead. Sets
 # NESTED_RESULT (current, advanced, skipped) and NESTED_WHY.
 refresh_nested() {
-    local dir="creations/$1" branch followed="" before tip
+    local dir="creations/$1" standing kind before branch tip rc=0
     NESTED_RESULT="current" NESTED_WHY=""
     if ! tree_is_clean "$dir"; then
         skip_nested "checkout has local changes"
@@ -753,13 +785,9 @@ refresh_nested() {
         skip_nested "checkout has no origin remote"
         return 0
     fi
-    branch="$(branch_in "$dir")"
-    if [[ -z "$branch" ]]; then
-        followed="$(followed_branch "$dir")"
-        branch="$followed"
-    fi
-    [[ -n "$followed" ]] || rm -f "$dir/.git/$FOLLOW_RECORD" 2>/dev/null || true
-    before="$(revision_in "$dir")"
+    standing="$(head_standing "$dir")"
+    read -r kind before branch _ <<< "$standing"
+    [[ "$kind" == "follows" ]] || rm -f "$dir/.git/$FOLLOW_RECORD" 2>/dev/null || true
     if ! fetch_origin "$dir" --prune; then
         skip_nested "fetch failed; continuing offline"
         return 0
@@ -777,8 +805,7 @@ refresh_nested() {
         skip_nested "the fetch did not include the branch"
         return 0
     fi
-    if ! tree_is_clean "$dir" || [[ "$(shown_branch "$dir")" != "$branch" ]] || \
-            [[ "$(revision_in "$dir")" != "$before" ]]; then
+    if ! tree_is_clean "$dir" || [[ "$(head_standing "$dir")" != "$standing" ]]; then
         skip_nested "checkout changed during fetch"
         return 0
     fi
@@ -786,21 +813,22 @@ refresh_nested() {
         skip_nested "a merge, rebase or bisect is unfinished"
         return 0
     fi
-    if git_in "$dir" merge-base --is-ancestor "$tip" HEAD 2>/dev/null; then
+    if git_in "$dir" merge-base --is-ancestor "$tip" "$before" 2>/dev/null; then
         if [[ "$before" != "$tip" ]]; then
             NESTED_WHY="branch has commits origin lacks"
         fi
         return 0
     fi
-    if ! git_in "$dir" merge-base --is-ancestor HEAD "$tip" 2>/dev/null; then
+    if ! git_in "$dir" merge-base --is-ancestor "$before" "$tip" 2>/dev/null; then
         skip_nested "local and remote history are not fast-forward compatible"
         return 0
     fi
-    if ! fast_forward "$tip" "$dir" "$followed"; then
-        skip_nested "fast-forward failed"
-        return 0
-    fi
-    NESTED_RESULT="advanced"
+    fast_forward "$tip" "$dir" "$standing" || rc=$?
+    case "$rc" in
+        0) NESTED_RESULT="advanced" ;;
+        2) skip_nested "checkout changed during fetch" ;;
+        *) skip_nested "fast-forward failed" ;;
+    esac
 }
 
 # What the last refresh found, by index; a checkout with no entry is unknown.
@@ -926,7 +954,7 @@ move_checkout() {
         trap '' INT TERM
         quiet_git_in "$dir" "${switch[@]}" || exit
         rm -f "$dir/.git/$FOLLOW_RECORD"
-        (( ! $3 )) || write_follow "$dir" "$branch" || true
+        (( ! $3 )) || write_follow "$dir" "$branch" "$4" || true
     ) >> "$LAUNCH_LOG" 2>&1 || MOVE_RC=$?
 }
 

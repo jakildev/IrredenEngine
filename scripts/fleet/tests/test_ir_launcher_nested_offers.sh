@@ -16,12 +16,6 @@ commit_at() {
     GIT_COMMITTER_DATE="$2" git -C "$N" commit-tree -m "$1" "$(git -C "$N" write-tree)"
 }
 offered() { sed -n 's/^option=//p' "$STUB_FIX/checkouts-settled-$1" | tr '\n' ' '; }
-settled() { checkout_field "$STUB_FIX/checkouts-settled-$1" "$2"; }
-fact() {
-    awk -v want="option=$2" -v fact="option_$3=" '
-        /^option=/ { on = ($0 == want) }
-        on && index($0, fact) == 1 { print substr($0, length(fact) + 1) }' "$STUB_FIX/checkouts-settled-$1"
-}
 
 offers_order() {
     echo "T18: branches are offered newest first, local and origin's together"
