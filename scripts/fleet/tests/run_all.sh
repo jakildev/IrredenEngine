@@ -252,7 +252,8 @@ fi
 # lives, the group's number cannot pass to another group, so the leader ends
 # whatever the suite left in it with `kill -KILL 0` and names no number. A
 # leader that did not get its own group would hit the runner's with that call,
-# so signal_group looks for the group first.
+# so signal_group looks for the group first. With the `owner` anchor a process
+# above the leader heads the group, and is the runner's child in its place.
 #
 # Every other shell here signals a group by number only while the group's head
 # is its own running child: see signal_jobs. So a stop goes down from the runner
@@ -271,11 +272,11 @@ fi
 # The runner ends every linked process at the deadline, at a stop and when the
 # suite ends by itself, and signals nothing else.
 #
-# With an anchor, every process a suite started is linked. With none (native
-# Windows, or a macOS sandbox that allows no second one inside it), a process
-# that left the suite's group and lost its parent before a reading listed it is
-# not linked: it is not signalled, and can outlive the suite. The run says so
-# before its first suite.
+# With an anchor, every process a suite started is linked, but for one that took
+# itself out of it: see find_anchor. With none (native Windows, or a macOS
+# sandbox where `python3` is the one macOS ships), a process that left the suite's
+# group and lost its parent before a reading listed it is not linked: it is not
+# signalled, and can outlive the suite. The run says so before its first suite.
 #
 # A leader ends what its suite left running before it ends itself: once it is
 # gone, nothing ties those processes to this run. A suite whose leader could not
@@ -291,13 +292,15 @@ fi
 # What they name stays owned when its parent or its group's head has ended. For
 # `shell` so does what the files of any suite name, whose leader may have ended
 # that parent.
+# The owner of a suite, whose record is beside the suite's rows, gets no row.
 # For `shell`, the runner's own shells get no row: a pid in $work/held that is a
 # child of the runner, or of another such shell. Any other process with such a
 # number got it after a leader or a worker ended, and is shown.
 # Fails when the table cannot be read within five seconds, or when it leaves out
 # a process or a group of those files that still exists.
 owned_processes() (
-    tries=0
+    tries=0 owner=""
+    owners=("${2%/*}/owner")
     rm -f "$2.done"
     # The body is a subshell, and leaves itself and all it starts out: a process
     # the caller started to wait for the reading would be in every reading.
@@ -339,6 +342,21 @@ owned_processes() (
             echo unread > "$2.done"
             exit
         fi
+        if [[ "$anchor" == owner ]]; then
+            if [[ "$1" == parent ]]; then
+                IFS=/ read -r owner _ < "${owners[0]}"
+            else
+                owners=()
+                for record in "$work"/owned/*/owner; do
+                    [[ ! -e "$record" ]] || owners+=("$record")
+                done
+            fi
+            if ! awk '{ print $1 }' "$2.table" \
+                | python3 -B "$ANCHOR_TOOL" owned ${owners[@]+"${owners[@]}"} > "$2.marked"; then
+                echo unread > "$2.done"
+                exit
+            fi
+        fi
         touch "$2.seen" "$2.groups"
         # Read after the table: a leader publishes both before it signals, so a
         # parent this table no longer shows had its children listed by now.
@@ -355,7 +373,7 @@ owned_processes() (
                 exit
             fi
         fi
-        if ! LC_ALL=C awk -v form="$form" -v scope="$1" -v runner="$$" -v held_pids="$([[ "$1" != shell ]] || ls "$work/held" | tr '\n' ' ')" \
+        if ! LC_ALL=C awk -v form="$form" -v scope="$1" -v runner="$$" -v owner="$owner" -v held_pids="$([[ "$1" != shell ]] || ls "$work/held" | tr '\n' ' ')" \
             -v seen_file="$2.seen.new" -v groups_file="$2.groups.new" -v absent_file="$2.absent" '
             BEGIN { split(held_pids, list); for (i in list) held[list[i]] = 1 }
             FILENAME == ARGV[1] { reader = $1; next }
@@ -410,6 +428,7 @@ owned_processes() (
                 # was started that way, and the group then holds processes it
                 # did not start.
                 if (scope == "parent") heads[root] = 1
+                if (owner != "") heads[owner] = 1
                 for (p in session)
                     if (scope == "parent" ? session[p] == root : is_held(session[p])) marked[p] = 1
                 for (g in headed) if (g in parent) delete headed[g]
@@ -421,7 +440,7 @@ owned_processes() (
                     grew = 0
                     for (i = 1; i <= count; i++) {
                         p = order[i]
-                        if ((p in owned) || (p in left_out) || p == root || p == runner) continue
+                        if ((p in owned) || (p in left_out) || p == root || p == runner || p == owner) continue
                         if (parent[p] == root || (parent[p] in owned) || (group[p] in heads) || (p in marked) || (key[p] in known)) {
                             owned[p] = heads[p] = 1; grew = 1
                         }
@@ -527,7 +546,7 @@ end_linked() {
 # Sends signal $1 to the whole group of the leader that runs this, the caller
 # included.
 signal_group() {
-    kill -0 -- "-$$" 2>/dev/null && kill "-$1" 0
+    kill -0 -- "-$group_head" 2>/dev/null && kill "-$1" 0
 }
 
 # Runs inside the leader's group. After $1 seconds it records what the suite in
@@ -588,11 +607,19 @@ drain_suite() {
 lead_suite() {
     local secs="$1" dir="$2" watcher=""
     shift 2
+    group_head=$$
     # Caught, not ignored: a suite could not trap a signal ignored at its start.
     # Bash holds the trap back while the suite runs, so the suite gets the same
     # signal and the time to act on it.
     trap '[[ ! -e "$work/release" ]] || signal_group KILL' TERM
-    if [[ ! -e "$work/stopping" ]]; then
+    if [[ "$anchor" == owner ]]; then
+        group_head=$PPID
+        echo "$$" > "$dir/leader"
+        : > "$work/held/$$"
+    fi
+    # The runner looks for `leader` once the owner is gone, so an owner that is
+    # still there after the write cannot leave a suite running unseen.
+    if [[ ! -e "$work/stopping" ]] && kill -0 "$group_head"; then
         if [[ "$secs" -gt 0 ]]; then
             watch_deadline "$secs" "$dir" &
             watcher=$!
@@ -611,6 +638,7 @@ lead_suite() {
     fi
     # The anchor has to outlive what it anchors.
     await_stop
+    : > "$dir/closing"
     signal_group KILL
 }
 
@@ -620,18 +648,35 @@ lead_suite() {
 #   mark       macOS: the leader runs in a sandbox that refuses one made-up
 #              service name. Every process below it keeps that refusal, but for
 #              the programs mark_profile lets out.
-#   none       neither works here.
+#   owner      macOS inside a sandbox, which refuses the mark: a process above
+#              the leader is its own responsible process, and every process below
+#              it names it as responsible. One that is started as its own
+#              responsible process leaves that link, and so does all it starts.
+#   none       none of them works here.
 find_anchor() {
     anchor=none
     case "$(uname -s 2>/dev/null)" in
         Linux)
             ! python3 -B "$ANCHOR_TOOL" lead true || anchor=subreaper ;;
         Darwin)
-            [[ -z "$(sandbox-exec -p "$(mark_profile "$mark")" sh -c \
-                'echo "$$" | python3 -B "$1" marked "$2"' sh "$ANCHOR_TOOL" "$mark")" ]] \
-                || anchor=mark ;;
+            if [[ -n "$(sandbox-exec -p "$(mark_profile "$mark")" sh -c \
+                'echo "$$" | python3 -B "$1" marked "$2"' sh "$ANCHOR_TOOL" "$mark")" ]]; then
+                anchor=mark
+            elif owner_works; then
+                anchor=owner
+            fi ;;
     esac
 } 2>/dev/null
+
+# Whether there can be an owner here, and a process that lost its parent below it
+# still names it while this shell does not.
+owner_works() {
+    mkdir "$work/probe" && python3 -B "$ANCHOR_TOOL" own "$work/probe" "$BASH" -c '
+        stray=$(python3 -B "$1" stray) && [[ -n "$stray" ]] || exit 1
+        named=$(printf "%s\n" "$stray" "$3" | python3 -B "$1" owned "$2/owner")
+        kill -KILL "$stray"
+        [[ "$named" == "$stray" ]]' "$PROG" "$ANCHOR_TOOL" "$work/probe" "$$" </dev/null >/dev/null
+}
 
 # The sandbox profile that refuses the names given and nothing else. A sandboxed
 # process may start neither a set-uid program such as ps nor a second sandbox,
@@ -647,13 +692,14 @@ mark_profile() {
 # deadline. The wait is here and not in a `$(...)`, where a stop signal would
 # not be handled until the suite ended.
 run_owned() {
-    local dir="$1" leader rc=0
+    local dir="$1" head leader rc=0
     local -a anchored=() finished
     shift
     mkdir -p "$dir" || exit 1
     case "$anchor" in
         subreaper) anchored=(python3 -B "$ANCHOR_TOOL" lead) ;;
         mark) anchored=(sandbox-exec -p "$(mark_profile "$mark" "$mark.${dir##*/}")") ;;
+        owner) anchored=(python3 -B "$ANCHOR_TOOL" own "$dir") ;;
     esac
     # setsid creates the leader group too. Job control would make the
     # child a group leader before setsid, which would then fail.
@@ -666,13 +712,19 @@ run_owned() {
     # Under job control macOS can report a redundant group move on stderr.
     { ${anchored[@]+"${anchored[@]}"} "$BASH" -c "$leader_script" "$PROG" "$per_timeout" "$dir" "$@" \
         </dev/null >/dev/null 2>&1 & } 2>/dev/null
-    leader=$!
+    head=$!
     set +m
-    : > "$work/held/$leader"
-    wait "$leader" 2>/dev/null || rc=$?
+    : > "$work/held/$head"
+    wait "$head" 2>/dev/null || rc=$?
+    finished=("$work/held/$head" "$dir/rows.groups")
+    if [[ "$anchor" == owner ]]; then
+        # An owner that was killed leaves its leader, and the suite, running.
+        [[ -e "$dir/closing" ]] || python3 -B "$ANCHOR_TOOL" abandon "$dir"
+        finished+=("$dir/owner")
+        ! read -r leader 2>/dev/null < "$dir/leader" || finished+=("$work/held/$leader")
+    fi
     # With the leader its group's number is free, and a suite shown to have left
     # nothing has nothing to find again.
-    finished=("$work/held/$leader" "$dir/rows.groups")
     [[ ! -e "$dir/drained" ]] || finished+=("$dir/rows.seen")
     rm -f "${finished[@]}"
     if [[ -e "$dir/timed-out" ]]; then
@@ -749,6 +801,7 @@ stop_run() {
     : > "$work/release"
     [[ "$jobs" -eq 1 ]] || grace=$WORKER_GRACE
     end_jobs "$grace"
+    [[ "$anchor" != owner ]] || python3 -B "$ANCHOR_TOOL" abandon "$work"/owned/*/
     exit "$1"
 }
 

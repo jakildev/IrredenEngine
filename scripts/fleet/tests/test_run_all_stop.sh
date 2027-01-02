@@ -14,6 +14,15 @@ source "$SCRIPT_DIR/lib_run_all_processes.sh"
 # shellcheck source=scripts/fleet/tests/lib_run_all_leftovers.sh
 source "$SCRIPT_DIR/lib_run_all_leftovers.sh"
 
+# This file decides itself which hosts have to find a detached process, for a
+# positive control runs it with the fixture libraries of its ref.
+case "$(uname -s)" in
+    Linux|Darwin)
+        anchors_work() { return 0; }
+        export DETACH=1 OWN_GROUP=1
+        leftovers=2 ;;
+esac
+
 # Starts sandbox $1's runner the way arm $2 names, sends it TERM once the
 # fixture is up, and sets rc to its exit status. The output is in
 # $TREE_DIR/runner.out. Before the TERM, each number in $stale becomes a record

@@ -72,7 +72,7 @@ if [[ -n "${TREE_OWN_GROUP:-}" ]]; then
     assert_eq "$left:$(tree_survivors)" "0:" "T44 ... and the suite's processes are gone"
 fi
 
-if [[ "$(uname -s)" == Darwin ]] && anchors_work; then
+if [[ "$host_anchor" == mark ]]; then
     # The runner's own look for an anchor asks for a mark that names no suite.
     mkdir "$TMPROOT/no-marks"
     printf '#!/usr/bin/env bash\n[[ "$*" != *" marked "*.test_* ]] || exit 1\nexec "%s" "$@"\n' \
@@ -235,7 +235,7 @@ printf '%s\n' "$table"
 EOF
     printf '#!/usr/bin/env bash\n[[ "$1" == -axww ]] || exec "%s" "$@"\nexec "%s/reading" "%s" "$@"\n' \
         "$real_ps" "$hiding" "$real_ps" > "$hiding/ps"
-    printf '#!/usr/bin/env bash\n[[ "$3" != lead ]] || exit 1\n[[ "$3" == table ]] || exec "%s" "$@"\nexec "%s/reading" "%s" "$@"\n' \
+    printf '#!/usr/bin/env bash\n[[ "$3" != lead && "$3" != own ]] || exit 1\n[[ "$3" == table ]] || exec "%s" "$@"\nexec "%s/reading" "%s" "$@"\n' \
         "$(command -v python3)" "$hiding" "$(command -v python3)" > "$hiding/python3"
     chmod +x "$hiding/"*
     # $1 = whether the suite `ends` or `hangs`, $2 = `stops` when the runner is to

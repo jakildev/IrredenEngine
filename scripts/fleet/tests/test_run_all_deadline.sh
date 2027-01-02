@@ -124,7 +124,7 @@ else
     echo "T35c: not run: this host ties no process to a suite once its parent has ended"
 fi
 
-if [[ "$(uname -s)" == Darwin ]] && anchors_work; then
+if [[ "$host_anchor" == mark ]]; then
     echo "T35d: a process is taken for a suite's by its own mark alone"
     marked_of() { printf '%s\n' "$@" | python3 -B "$SCRIPT_DIR/suite_anchor.py" marked fleet-test.mark | tr '\n' ' '; }
     sandbox-exec -p '(version 1)(allow default)(deny mach-lookup (global-name "fleet-test.mark"))' sleep 60 &
