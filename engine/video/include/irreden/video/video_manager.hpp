@@ -4,6 +4,7 @@
 #include <irreden/video/auto_screenshot.hpp>
 #include <irreden/video/ir_video_types.hpp>
 #include <irreden/video/video_recorder.hpp>
+#include <irreden/ir_thread_safety.hpp>
 
 #include <cstdint>
 #include <atomic>
@@ -171,7 +172,7 @@ class VideoManager {
 
     IRAudio::IAudioCaptureSource *m_audioCaptureSource = nullptr;
     bool m_audioInputArmed = false;
-    VideoRecorder m_videoRecorder;
+    VideoRecorder m_videoRecorder IR_GUARDED_BY(m_recorderMutex);
 };
 
 } // namespace IRVideo
