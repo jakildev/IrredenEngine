@@ -12,6 +12,7 @@
 #include "lod_workflow.hpp"
 #include "viewport_scroll_workflow.hpp"
 #include "spatial_navigation_session.hpp"
+#include "help_text_workflow.hpp"
 #include "workspace_controls_workflow.hpp"
 #include "region_tools.hpp"
 #include "material_tools_workflow.hpp"
@@ -176,6 +177,7 @@ enum class Id {
     SHAPES_ERASE,
     WORKSPACE_CONTROLS,
     WORKSPACE_RESTORE,
+    HELP_TEXT,
     SHADOW_ROTATION,
     ROCK,
     MUSHROOM,
@@ -301,6 +303,7 @@ inline constexpr std::array kNamedIds{
     NamedId{"shapes_erase", Id::SHAPES_ERASE},
     NamedId{"workspace_controls", Id::WORKSPACE_CONTROLS},
     NamedId{"workspace_restore", Id::WORKSPACE_RESTORE},
+    NamedId{"help_text", Id::HELP_TEXT},
     NamedId{"shadow_rotation", Id::SHADOW_ROTATION},
     NamedId{"rock", Id::ROCK},
     NamedId{"mushroom", Id::MUSHROOM},
@@ -2145,6 +2148,8 @@ inline Recipe build(
         return buildWorkspaceControls(true);
     case Id::WORKSPACE_CONTROLS:
         return buildWorkspaceControls();
+    case Id::HELP_TEXT:
+        return buildHelpText(sceneSize);
     case Id::SHAPES_WORKFLOW:
         return buildShapesWorkflow(sceneSize, sceneOrigin);
     case Id::SHAPES_ERASE:

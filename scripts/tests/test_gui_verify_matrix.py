@@ -144,7 +144,7 @@ class GuiVerifyMatrixTest(unittest.TestCase):
         names.remove("none")
 
         self.assertEqual(covered, names)
-        self.assertEqual(len(runs), 62)
+        self.assertEqual(len(runs), 63)
 
     def test_ordered_pairs_share_preferences(self) -> None:
         runs = gui_verify.load_matrix(MATRIX_PATH)

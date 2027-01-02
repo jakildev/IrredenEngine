@@ -36,6 +36,9 @@ since every other scripted run clears the store they share.
 
 `--config-preset test/presets/text_scale_1.lua` (or `_2`) pins the text scale,
 which otherwise follows the display; a layout change passes every session at both.
+`option_help` takes the fixture `--catalog-root` and also passes at
+`text_scale_4.lua`, without `--gui-layout-check`: at that scale the Run caption is
+taller than its button.
 
 ## Layout
 
@@ -46,7 +49,7 @@ which otherwise follows the display; a layout change passes every session at bot
   systems.
 - `session_shots.hpp` — the session shot tables; `session_targets.hpp` — their
   click targets: a control's name, resolved to its live position when the
-  pointer moves.
+  pointer moves; `help_checks.hpp` — what `option_help` reads from the widgets.
 - `scripts/launcher_layout.lua` — the dock tree's leaf-relative widget geometry.
 - `scripts/catalog_view.lua`, `details.lua`, `log_panel.lua`, `settings.lua`,
   `assets.lua` — one zone each; `scripts/widget_list.lua` is the shared
@@ -95,6 +98,9 @@ which otherwise follows the display; a layout change passes every session at bot
 - **Text scales with the display; the dock tree does not.** A length that holds
   text is a measured extent plus padding, and a caption goes through `L.fit` /
   `L.fitTail` / `L.pick`.
+- **Help names no key and shows no `--help` text.** A control shows its key
+  from `IRLauncher.shortcut(<command name>)` where both fit; an option's hover
+  line comes from `Options.facts`, whole or not at all.
 - **The first layout is provisional.** Native extents exist only after the first
   RENDER, so `reflow` lays every zone out again when `L.refreshMetrics()` reports
   a change. State that must survive a relayout lives on the zone, not a widget.

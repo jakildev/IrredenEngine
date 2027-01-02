@@ -2,7 +2,7 @@
 -- listed targets, without a GPU.
 package.path = "creations/launcher/scripts/?.lua;" .. package.path
 IRText = { Size = { SMALL = 1 }, measureCaption = function(text) return #text * 4, 16 end }
-IRLauncher = { setPanelTitle = function() end, formatTime = function() return "now" end,
+IRLauncher = { setPanelTitle = function() end, shortcut = function() return "" end, formatTime = function() return "now" end,
     preset = function() return "none" end, setFieldBorder = function() end,
     OptionType = { FLAG = 0 }, engineOptions = {}, readProjectText = function() end }
 local widgets, nextId = {}, 0

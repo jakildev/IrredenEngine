@@ -1332,6 +1332,8 @@ harness (`--gui-session`), the way the voxel editor's sessions are.
   cross-root links reported as issues, and the refused root and directory
   arguments.
 - `python3 scripts/gui-verify.py IRLauncher -- --gui-session <name>` —
+  `option_help` (a hovered option shows one whole fact or no line, and the
+  controls show their keys as bound, before and after a rebind),
   `catalog_tree` (groups fold and filter), `details_build` (Build streams a
   stub tool's lines into the log and reports its exit), `run_hand_off`
   (Run hands off to `IRLuaWidgetsDemo --auto-screenshot 3` and shows its

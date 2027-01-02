@@ -66,6 +66,29 @@ model = Options.new("", {}, {}, {}, nil, nil, descriptor({
 assert(find(model.target, "--auto-profile").kind == "flag")
 assert(not find(model.global, "--auto-profile"))
 
+-- A status line is whole facts of the row it is true of, never the CLI help.
+local function facts(opts, name, engine)
+    return Options.facts(find(engine and opts.global or opts.target, name), engine)
+end
+local scaleHelp = "Scaling scene: events-all (every collider listens) | maintenance"
+local scanned = Options.new('args.enumValue("--scale-mode", "' .. scaleHelp .. ' " "| more", names, "");'
+    .. 'args.integer("--plain", "An option with no fact", 1);', {}, {}, {})
+local described = Options.new("", {}, {}, {}, nil, nil, descriptor({
+    {name="--scale-mode", type="enum", scope="target", help=scaleHelp, default="events-all",
+        choices={"events-all", "maintenance"}},
+    {name="--plain", type="int", scope="target", help="An option with no fact", default=1},
+}))
+for _, opts in ipairs({scanned, described}) do
+    assert(#facts(opts, "--scale-mode", false) > 0 and #facts(opts, "--window-mode", true) > 0)
+    assert(#facts(opts, "--plain", false) == 0 and #facts(opts, "--auto-screenshot", true) == 0)
+end
+model = Options.new("", {}, {}, {}, nil, nil, descriptor({
+    {name="--scale-mode", type="float", scope="target", help="Sprite scale", default=1},
+    {name="--window-mode", type="string", scope="target", help="Pane", default="", shadows=true},
+}))
+assert(#facts(model, "--scale-mode", false) == 0, "another target's --scale-mode")
+assert(#facts(model, "--window-mode", false) == 0, "a target's own --window-mode")
+
 -- Fallback: no descriptor, or one that is not fresh, keeps today's model.
 local baseline = Options.new(source, {}, {}, {})
 for _, case in ipairs({{nil, "scan:none"}, {{status="stale"}, "scan:stale"}}) do

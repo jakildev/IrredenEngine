@@ -79,6 +79,16 @@ class SessionScript {
         widgets_[std::move(name)] = widget;
     }
 
+    /// The live, visible widget marked @p name.
+    std::optional<IREntity::EntityId> widget(const char *name) const {
+        const auto found = widgets_.find(name);
+        if (found == widgets_.end() || !IREntity::entityExists(found->second) ||
+            !IRPrefab::Widget::isVisible(found->second)) {
+            return std::nullopt;
+        }
+        return found->second;
+    }
+
     /// Aims the pointer moves due on this frame of @p shotIndex. Call it once
     /// per live frame, before the harness dispatches that frame's events.
     void aim(int shotIndex) {
@@ -106,12 +116,11 @@ class SessionScript {
 
   private:
     std::optional<IRMath::vec2> resolve(const Target &target) const {
-        const auto found = widgets_.find(target.name_);
-        if (found == widgets_.end() || !IREntity::entityExists(found->second) ||
-            !IRPrefab::Widget::isVisible(found->second)) {
+        const auto live = widget(target.name_);
+        if (!live) {
             return std::nullopt;
         }
-        const IREntity::EntityId id = found->second;
+        const IREntity::EntityId id = *live;
         const auto origin =
             IRMath::vec2(IREntity::getComponent<IRComponents::C_GuiPosition>(id).pos_);
         const auto size = IRMath::vec2(IREntity::getComponent<IRComponents::C_Widget>(id).size_);

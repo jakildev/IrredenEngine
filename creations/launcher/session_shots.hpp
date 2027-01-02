@@ -19,6 +19,7 @@ enum class Session {
     CATALOG_TREE,
     DETAILS_BUILD,
     DETAILS_PACKAGE,
+    OPTION_HELP,
     RUN_HAND_OFF,
     SETTINGS_ROUNDTRIP,
     ASSET_PREVIEW,
@@ -37,6 +38,7 @@ constexpr const char *kSessionNames[] = {
     "catalog_tree",
     "details_build",
     "details_package",
+    "option_help",
     "run_hand_off",
     "settings_roundtrip",
     "asset_preview",
@@ -125,6 +127,34 @@ constexpr Step kOpenSourceEvents[] = {
     IR_LAUNCHER_CLICK(0, treeRow(2)),
     IR_LAUNCHER_CLICK(6, kFirstSourceRow),
     move(30, kAwayFromWidgets),
+};
+// option_help: the scripts select the fixture whose target registers both options.
+constexpr Target kScaleModeOption{"option:--scale-mode"};
+constexpr Target kPlainOption{"option:--plain-count"};
+constexpr Target kWindowModeOption{"option:--window-mode"};
+constexpr Target kTargetOptionsTab{"optionTab:Target"};
+constexpr Target kEngineOptionsTab{"optionTab:Engine"};
+constexpr Step kAwayEvents[] = {move(0, kAwayFromWidgets), move(8, kAwayFromWidgets)};
+constexpr Step kHoverScaleModeEvents[] = {move(0, kScaleModeOption), move(8, kScaleModeOption)};
+constexpr Step kHoverPlainEvents[] = {move(0, kPlainOption), move(8, kPlainOption)};
+constexpr Step kHoverWindowModeEvents[] = {
+    IR_LAUNCHER_CLICK(0, kEngineOptionsTab),
+    move(8, kWindowModeOption),
+    move(16, kWindowModeOption),
+};
+// The old Build key first, then the new one; only the second starts the stub.
+constexpr Step kReboundEvents[] = {
+    move(0, kAwayFromWidgets),
+    IR_LAUNCHER_KEY(6, IRInput::kKeyButtonB),
+    IR_LAUNCHER_KEY(14, IRInput::kKeyButtonN),
+    move(80, kAwayFromWidgets),
+};
+constexpr Step kOptionErrorEvents[] = {
+    IR_LAUNCHER_CLICK(0, kTargetOptionsTab),
+    IR_LAUNCHER_CLICK(8, kPlainOption),
+    IR_LAUNCHER_KEY(16, IRInput::kKeyButtonX),
+    move(22, kScaleModeOption),
+    move(30, kScaleModeOption),
 };
 constexpr Step kBuildEvents[] = {
     IR_LAUNCHER_CLICK(0, treeRow(2)),
@@ -316,6 +346,16 @@ constexpr SessionShot kDetailsPackageShots[] = {
     shot("package_built", kPackageEvents),
     shot("package_control_absent", kSelectBetaEvents),
 };
+constexpr SessionShot kOptionHelpShots[] = {
+    shot("option_help_shortcuts", kAwayEvents),
+    shot("option_help_scale_mode", kHoverScaleModeEvents),
+    shot("option_help_no_fact", kHoverPlainEvents),
+    shot("option_help_pointer_left", kAwayEvents),
+    shot("option_help_window_mode", kHoverWindowModeEvents),
+    shot("option_help_rebound", kReboundEvents),
+    shot("option_help_error", kOptionErrorEvents),
+};
+constexpr int kOptionHelpReboundShot = 5;
 constexpr SessionShot kRunHandOffShots[] = {shot("run_hand_off", kRunEvents)};
 constexpr SessionShot kSettingsShots[] = {
     shot("settings_favourite", kFavouriteEvents),

@@ -260,6 +260,7 @@ add_executable(IrredenEngineTest
   editors/voxel_editor/voxel_editor_composite_save_transaction_test.cpp
   editors/voxel_editor/voxel_editor_document_lifecycle_test.cpp
   editors/voxel_editor/voxel_editor_fill_ghost_test.cpp
+  editors/voxel_editor/voxel_editor_gesture_help_test.cpp
   editors/voxel_editor/voxel_editor_local_part_edit_test.cpp
   editors/voxel_editor/voxel_editor_lod_preview_test.cpp
   editors/voxel_editor/voxel_editor_motion_preview_test.cpp

@@ -76,10 +76,11 @@ template <> struct System<HELP_OVERLAY> {
     IRPrefab::Text::TextSpec titleSpec_ = kHelpOverlayTextSpec;
     IRComponents::C_ScreenTextQueue *screenQueue_ = nullptr;
 
-    // Text is rebuilt only when one of its two inputs changed: the command
+    // Text is rebuilt only when one of its inputs changed: the command
     // registry grew — without that signal, a command registered after the
-    // first visible frame would never appear — or the GUI canvas changed
-    // dimensions, which determine wrapping and column count. `kUnbuiltGeneration`
+    // first visible frame would never appear — the creation published other
+    // mouse rows, or the GUI canvas changed dimensions, which determine
+    // wrapping and column count. `kUnbuiltGeneration`
     // forces the first build even against a world with zero registered
     // commands.
     static constexpr std::uint32_t kUnbuiltGeneration = ~std::uint32_t{0};
@@ -93,6 +94,8 @@ template <> struct System<HELP_OVERLAY> {
         IRPrefab::HelpOverlay::LineRange,
         static_cast<std::size_t>(IRPrefab::HelpOverlay::Section::COUNT)>
         sectionRanges_{};
+    std::vector<IRComponents::HelpOverlayRow> mouseRows_;
+    std::uint32_t mouseRowsRevision_ = 0;
     std::string aboutText_;
     std::string titleText_;
     int titleLine_ = -1;
@@ -134,6 +137,11 @@ template <> struct System<HELP_OVERLAY> {
 
     void tick(const IRComponents::C_HelpOverlayState &state) {
         visible_ = state.visible_;
+        if (visible_ && state.mouseRowsRevision_ != mouseRowsRevision_) {
+            mouseRows_ = state.mouseRows_;
+            mouseRowsRevision_ = state.mouseRowsRevision_;
+            cachedGeneration_ = kUnbuiltGeneration;
+        }
     }
 
     void endTick() {
@@ -346,6 +354,9 @@ template <> struct System<HELP_OVERLAY> {
         }
         if (IRSystem::findSystem(IRSystem::CAMERA_SCROLL_ZOOM) != IRSystem::kNullSystemId) {
             rows.emplace_back("SCROLL", "ZOOM CAMERA");
+        }
+        for (const auto &row : mouseRows_) {
+            rows.emplace_back(row.binding_, row.body_);
         }
         if (rows.empty()) {
             return;

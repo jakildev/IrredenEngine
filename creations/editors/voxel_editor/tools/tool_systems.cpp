@@ -28,9 +28,11 @@ IRSystem::SystemId createLoftRenderSystem(EditorState &editor) {
                 &IREntity::getComponent<C_TriangleCanvasTextures>(IRRender::getCanvas("gui"));
         },
         [lrp, &editor]() {
-            if (!editor.loftTool_.active_ || !lrp->canvas_)
-                return;
             auto &loft = editor.loftTool_;
+            loft.caption_ = {};
+            if (!loft.active_ || !lrp->canvas_)
+                return;
+            loft.caption_ = "LOFT MASKS";
             const int sx = editor.editableSceneSize_.x;
             const int sy = editor.editableSceneSize_.y;
             const int sz = editor.editableSceneSize_.z;
@@ -76,7 +78,7 @@ IRSystem::SystemId createLoftRenderSystem(EditorState &editor) {
             );
             IRPrefab::GuiText::queueGuiText(
                 lrp->textCmds_,
-                "LOFT  Shift=sym  C=clear  Enter=stamp  F=exit",
+                std::string(loft.caption_),
                 ivec2(IRVoxelEditor::kLoftGridXZPos.x, IRVoxelEditor::kLoftGridXZPos.y + gridH + 4),
                 canvasSize,
                 Color{200, 200, 200, 180},
@@ -245,7 +247,7 @@ IRSystem::SystemId createPlaceEraseSystem(EditorState &editor) {
                     else if (editor.sculpt_.tool_ == IRVoxelEditor::SculptTool::PAINT)
                         status = "RECOLOR";
                     else if (editor.sculpt_.tool_ == IRVoxelEditor::SculptTool::LINE)
-                        status = shiftNow ? "VERTICAL LINE" : "LINE   SHIFT+DRAG VERTICAL";
+                        status = shiftNow ? "VERTICAL LINE" : "LINE";
                 }
                 if (!editor.bonePaint_.active_ && !editor.classPaintMode_) {
                     if (editor.sculpt_.tool_ == IRVoxelEditor::SculptTool::BUCKET)

@@ -2,6 +2,7 @@
 #include "construction/construction.hpp"
 #include "construction/controller_systems.hpp"
 #include "document/document.hpp"
+#include "gesture_help.hpp"
 #include "tools/tools.hpp"
 #include "viewport.hpp"
 
@@ -542,6 +543,13 @@ int main(int argc, char **argv) {
         editor.scrollZoomRate_ = preferences.wheelZoomRate_;
     }
     IRVoxelEditor::initEntities(IRVoxelEditor::g_editor);
+    IRPrefab::HelpOverlay::setMouseRows(
+        IRVoxelEditor::editorGestureRows(
+            IRRender::isSpatialViewEnabled(),
+            IRVoxelEditor::g_editor.navigation_.scrollMode_,
+            IRPlatform::kIsMacOS
+        )
+    );
     IRRender::setHoveredTrixelVisible(false);
     if (!IRVoxelEditor::initModuleUi(IRVoxelEditor::g_editor))
         return exitCleanly(2);

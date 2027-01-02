@@ -223,7 +223,8 @@ The overlay's visibility is the `C_HelpOverlayState` singleton, not a
 `RenderManager` field (`.claude/rules/cpp-globals.md`). Hidden, the system
 iterates one
 singleton row and returns early — no string build, no rect, no glyphs — and
-text rebuilds only when `getRegistrationGeneration()` changes.
+text rebuilds only when `getRegistrationGeneration()`, the canvas size, the
+text metrics or the creation's `setMouseRows` rows change.
 
 The menu owns no entities until it opens, so the widget systems iterate empty
 archetypes and existing captures stay byte-identical. Its widgets are created

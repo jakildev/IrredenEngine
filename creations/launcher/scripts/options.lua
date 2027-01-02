@@ -69,6 +69,21 @@ local function fromDescriptor(options)
     return groups.target, groups.engine
 end
 
+-- The status line of a hovered option: whole facts, longest first. The CLI help
+-- is written for `--help` and is never shown here. A target may register any
+-- name, so a fact is given only to the row it is true of.
+local WINDOW_FACTS = { "Window mode: whether the run's window shows and takes focus",
+    "How the window opens", "Window visibility" }
+local SCALE_FACTS = { "Scale mode: which collision workload the scene runs",
+    "Collision workload" }
+
+-- @p engine is true for a row the engine registered, false for a target's own.
+function M.facts(opt, engine)
+    if engine then return opt.name == "--window-mode" and WINDOW_FACTS or {} end
+    local scaling = opt.name == "--scale-mode" and (opt.help or ""):find("^Scaling scene:")
+    return scaling and SCALE_FACTS or {}
+end
+
 local function splitFlag(token)
     local name, value = token:match("^(%-%-[%w_%-]+)=(.*)$")
     if name then return name, value end

@@ -30,7 +30,9 @@ void prepareLodWorkflowShot(EditorState &editor);
 void prepareShadowRotation(EditorState &editor, int shotIndex);
 void prepareShapesErase(EditorState &editor);
 void prepareSpatialNavigation(EditorState &editor, int shot);
+void prepareHelpText(EditorState &editor, int shotIndex);
 IRMath::vec2 resolveWorkspaceAim(const EditorState &editor, IRMath::vec2 point);
+IRMath::vec2 resolveHelpControlAim(IRMath::vec2 point);
 IRMath::ivec3 screenAlignmentSourceCell(const EditorState &editor);
 
 // What a module-backed session expects, read from its session_expect.lua

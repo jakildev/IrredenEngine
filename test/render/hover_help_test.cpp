@@ -365,4 +365,29 @@ TEST_F(HoverHelpTest, CutoffPreservesUtf8CodePoints) {
     }
 }
 
+// The overlay keeps its built text until an input changes, so rows published
+// while it is open must force a build, and the same rows must not.
+TEST(HelpOverlayTest, PublishedMouseRowsForceOneRebuild) {
+    using Overlay = IRSystem::System<IRSystem::HELP_OVERLAY>;
+    Overlay overlay;
+    overlay.cachedGeneration_ = 7;
+    IRComponents::C_HelpOverlayState state;
+    state.mouseRows_ = {{"RIGHT DRAG", "ORBIT CAMERA"}};
+    state.mouseRowsRevision_ = 1;
+
+    overlay.tick(state);
+    EXPECT_TRUE(overlay.mouseRows_.empty());
+    EXPECT_EQ(overlay.cachedGeneration_, 7u);
+
+    state.visible_ = true;
+    overlay.tick(state);
+    ASSERT_EQ(overlay.mouseRows_.size(), 1u);
+    EXPECT_EQ(overlay.mouseRows_[0].binding_, "RIGHT DRAG");
+    EXPECT_EQ(overlay.cachedGeneration_, Overlay::kUnbuiltGeneration);
+
+    overlay.cachedGeneration_ = 7;
+    overlay.tick(state);
+    EXPECT_EQ(overlay.cachedGeneration_, 7u);
+}
+
 } // namespace

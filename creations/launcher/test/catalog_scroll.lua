@@ -2,7 +2,8 @@
 package.path = "creations/launcher/scripts/?.lua;" .. package.path
 IRText = { Size = { SMALL = 1 }, measureCaption = function() return 4, 16 end }
 local x, y, wheel, pressed = 80, 150, 0, false
-IRLauncher = { pointer = function() return x, y end, setPanelTitle = function() end }
+IRLauncher = { pointer = function() return x, y end, setPanelTitle = function() end,
+    shortcut = function() return "" end }
 IRInput = { scrollOffset = function() return 0, wheel end }
 local function widget() return 1 end
 IRGui = {

@@ -15,6 +15,7 @@ IRText = { Size = { SMALL = SMALL }, measureCaption = function(text, spec)
     return math.floor(#text * size * scale / 4), size * scale
 end }
 local L = require("launcher_layout")
+local Options = require("options")
 
 local function expect(actual, expected, what)
     assert(actual == expected, string.format("%s: %s instead of %s", what, tostring(actual),
@@ -68,7 +69,6 @@ expect(L.dockTop, 50, "dock top")
 expect(L.header.h, 46, "header height")
 at(L.header.name, "name", 10, 11)
 at(L.header.product, "product", 60, 13)
-at(L.header.hint, "hint", 350, 15)
 at(L.header.settings, "settings", 568, 8, 64, 30)
 at(L.header.update, "update", 500, 8, 62, 30)
 at(L.header.picker, "picker", 136, 9, 200, 28)
@@ -91,10 +91,9 @@ L.updateHeader(640, nil, true)
 expect(L.header.updateText, "Pull updates", "the Windows shortcut")
 at(L.header.update, "pull updates", 468, 8, 94, 30)
 at(L.header.picker, "picker beside a pull", 136, 9, 200, 28)
-L.updateHeader(1280, nil, true)
-expect(L.header.hint, nil, "no hint beside a pull")
 
 at(L.tree.filter, "filter", 48, 76, 144, 28)
+at(L.tree.key, "filter shortcut", 36, 82, 10)
 at(L.tree.track, "track", 185, 116, 9, 362)
 expect(L.tree.rows, 14, "tree rows")
 at(L.tree.up, "up", 8, 502, 32, 28)
@@ -127,25 +126,32 @@ expect(L.log.lineTop .. "/" .. L.log.lineStep .. "/" .. L.log.rows, "598/20/4", 
 L.update(L.tree, { x = 504, y = 50, w = 136, h = 488 }, { x = 236, y = 50, w = 262, h = 488 }, L.log)
 at(L.assets.preview, "docked preview", 242, 322, 250, 146)
 
--- The fixtures button sits left of the update, and the hint keeps its place.
+-- The fixtures button sits left of the update, and the picker stays clear of it.
 L.updateHeader(640, nil, false, { "Fixtures: off (1 hidden)", "Fixtures: off" })
 expect(L.header.fixtures.text, "Fixtures: off (1 hidden)", "the full caption")
 above(L.header.fixtures.x + L.header.fixtures.w, L.header.update.x, "fixtures left of update")
-assert(L.header.hint, "the hint stays beside the fixtures button")
-above(L.header.picker.x + L.header.picker.w, L.header.hint.x, "picker before the hint")
+at(L.header.fixtures, "fixtures", 374, 8, 120, 30)
+at(L.header.picker, "picker beside the fixtures", 136, 9, 74, 28)
 
 expect(L.fit("Launcher", 32), "Launcher", "a run that fits")
 expect(L.fit("Launcher!", 32), "Launc...", "head kept")
 expect(L.fitTail("Launcher!", 32), "...cher!", "tail kept")
 expect(L.fit("caf\195\169s here", 28), "caf...", "whole characters")
 expect(L.fit("text", 8), "", "no room for an ellipsis")
+expect(L.whole({ "a longer fact", "a fact" }, 52), "a longer fact", "the longest whole fact")
+expect(L.whole({ "a longer fact", "a fact" }, 51), "a fact", "a shorter whole fact")
+expect(L.whole({ "a longer fact", "a fact" }, 23), "", "no fact that fits")
+expect(L.whole({}, 100), "", "no fact")
+expect(L.withKey("Build", "N", 40), "Build (N)", "a caption with its shortcut")
+expect(L.withKey("Build", "N", 39), "Build", "no room for the shortcut")
+expect(L.withKey("Build", "", 400), "Build", "an unbound command")
 
 local function checkTree(t, what)
     local rowsEnd = t.rowTop + t.rows * t.rowStep
     inside(t, t, what)
     inside(t.filter, t, what .. " filter")
     inside(t.track, t, what .. " track")
-    apart({ run({ x = t.x + 8 }, "Search"), t.filter }, what .. " search")
+    apart({ run({ x = t.x + 8 }, "Search"), t.key, t.filter }, what .. " search")
     above(t.filter.y + t.filter.h, t.rowTop - 3, what .. " rows below the filter")
     above(rowsEnd, t.up.y, what .. " rows above the footer")
     above(L.headingH + 3, t.rowStep, what .. " row pitch")
@@ -203,6 +209,20 @@ local function checkDetails(d, what)
             above(math.min(L.width(text, text == "Run" and L.heading or L.body), w), p.w, what .. " " .. text)
             local before = places[index - 1]
             assert(not before or p.row > before.row or p.x > before.x + before.w, what .. " " .. text)
+        end
+    end
+end
+
+-- The line under the options is a whole fact or nothing, at every width.
+local function checkFacts(d, what)
+    for _, case in ipairs({ { { name = "--window-mode" }, true },
+        { { name = "--scale-mode", help = "Scaling scene: events-all" }, false } }) do
+        local facts = Options.facts(case[1], case[2])
+        for _, w in ipairs({ d.w - 20, d.w - 32, 96, 48 }) do
+            local text = L.whole(facts, w)
+            above(L.width(text), w, what .. " fact")
+            assert(not text:find("...", 1, true), what .. " cut fact")
+            assert(text ~= "" or L.width(facts[#facts]) > w, what .. " a fact was left out")
         end
     end
 end
@@ -329,7 +349,6 @@ local function checkHeader(w, what)
         if h.product then row[2] = run(h.product, "Launcher", L.heading, L.headingH) end
         if h.banner then row[#row + 1] = run(h.banner, h.banner.text, L.body, L.bodyH) end
         row[#row + 1] = h.picker
-        if h.hint then row[#row + 1] = run(h.hint, h.hint.text, L.body, L.bodyH) end
         row[#row + 1] = h.fixtures
         if case.fixtures then holds(h.fixtures.w, h.fixtures.text, 0, what .. " fixtures") end
         row[#row + 1] = h.openLog
@@ -372,6 +391,7 @@ for step = 1, 4 do
                     checkTree(L.tree, where)
                     checkDetails(L.details, where)
                     checkSources(L.details, where)
+                    checkFacts(L.details, where)
                     checkSettings(L.details, where)
                     checkCheckouts(L.details, where)
                     checkAssets(L.assets, where)

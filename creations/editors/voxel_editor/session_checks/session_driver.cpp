@@ -46,6 +46,8 @@ void onSessionAssertFrame(EditorState &editor, int shotIndex, bool isCaptureFram
         prepareShadowRotation(editor, shotIndex);
     if (editor.sessionId_ == Session::Id::SPATIAL_NAVIGATION)
         prepareSpatialNavigation(editor, shotIndex);
+    if (editor.sessionId_ == Session::Id::HELP_TEXT)
+        prepareHelpText(editor, shotIndex);
     if (shotIndex != editor.sessionAssertShotIndex_) {
         editor.sessionAssertShotIndex_ = shotIndex;
         editor.sessionAssertFrame_ = 0;
@@ -69,7 +71,9 @@ void onSessionAssertFrame(EditorState &editor, int shotIndex, bool isCaptureFram
             editor.sessionId_ == Session::Id::ACTIONS_RESTART)
             guiPoint += IRMath::vec2(actionsWindowOrigin());
         segment.events_[static_cast<std::size_t>(aim.eventIndex_)].screenPx_ =
-            IRRender::guiTrixelToScreenPx(resolveWorkspaceAim(editor, guiPoint));
+            IRRender::guiTrixelToScreenPx(
+                resolveHelpControlAim(resolveWorkspaceAim(editor, guiPoint))
+            );
     }
     if (editor.sessionId_ == Session::Id::SPATIAL_NAVIGATION)
         Session::resolveSpatialNavigationDragAims(segment, shotIndex);

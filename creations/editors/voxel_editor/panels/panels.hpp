@@ -20,14 +20,11 @@
 namespace IRVoxelEditor {
 
 inline constexpr std::array kWorkspaceGuides{
-    IRPlatform::kIsMacOS ? "Swipe: orbit / pinch: zoom. Option+drag: pivot; +Shift: roll. "
-                           "Space+drag: pan. Cmd+0: reset."
-                         : "Right drag to orbit. Scroll to zoom. Space + drag to pan. "
-                           "Home resets the view. Hold Alt for shortcuts.",
-    "Select a part to set its parent or LOD range. Preview array copies before applying them.",
-    "Choose a shape or recipe and adjust its settings. Apply it to the selected part.",
-    "Scrub frames or pose joints. Use Preview to play motion without editing.",
-    "All tools are visible. Choose a workspace above to focus on one task."
+    "Sculpt: edit voxels in the open model.",
+    "Assemble: arrange parts, their parents and their LOD ranges.",
+    "Generate: build a shape or recipe into the selected part.",
+    "Animate: edit the frames and joints of one voxel asset.",
+    "All tools: show every panel at once."
 };
 inline constexpr const char *kShortcutBadgeHelp =
     IRPlatform::kIsMacOS ? "Release Option to use a key. Unlabeled controls have no shortcut yet."
