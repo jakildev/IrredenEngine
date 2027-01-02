@@ -29,6 +29,9 @@ class AllocationLimit {
     explicit AllocationLimit(std::size_t allowed);
     ~AllocationLimit();
 
+    /// Whether the limit has made a call fail.
+    bool refused() const;
+
     AllocationLimit(const AllocationLimit &) = delete;
     AllocationLimit &operator=(const AllocationLimit &) = delete;
 };

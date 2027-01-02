@@ -17,7 +17,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
-#include <new>
 #include <random>
 #include <tuple>
 #include <utility>
@@ -443,11 +442,14 @@ TEST(SpatialGridTest, ReservedCopyCoversInsertsAfterClear) {
 
 // Runs `operation` with `allowed` allocations. Returns whether it finished.
 template <typename Operation> bool finishesWithin(std::size_t allowed, Operation operation) {
+    const IRTest::AllocationLimit limit(allowed);
     try {
-        const IRTest::AllocationLimit limit(allowed);
         operation();
         return true;
-    } catch (const std::bad_alloc &) {
+    } catch (...) {
+        if (!limit.refused()) {
+            throw;
+        }
         return false;
     }
 }

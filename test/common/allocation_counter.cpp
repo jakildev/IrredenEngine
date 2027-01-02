@@ -1,19 +1,20 @@
 #include "common/allocation_counter.hpp"
 
 #include <cstdlib>
-#include <limits>
 #include <new>
 
 namespace {
 
-constexpr std::size_t kUnlimited = std::numeric_limits<std::size_t>::max();
+constexpr std::size_t kUnlimited = ~std::size_t{0};
 
 thread_local std::size_t t_allocations = 0;
 // The value of t_allocations at which operator new starts to fail.
 thread_local std::size_t t_allocationLimit = kUnlimited;
+thread_local bool t_allocationRefused = false;
 
 void *countedAllocate(std::size_t size) {
     if (t_allocations >= t_allocationLimit) {
+        t_allocationRefused = true;
         throw std::bad_alloc();
     }
     ++t_allocations;
@@ -71,6 +72,11 @@ std::size_t AllocationCounter::allocations() const {
 
 AllocationLimit::AllocationLimit(std::size_t allowed) {
     t_allocationLimit = t_allocations + allowed;
+    t_allocationRefused = false;
+}
+
+bool AllocationLimit::refused() const {
+    return t_allocationRefused;
 }
 
 AllocationLimit::~AllocationLimit() {
