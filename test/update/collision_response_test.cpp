@@ -1020,6 +1020,124 @@ TEST(CollisionResponseSleeperWakesTest, ListsAnAdmittedSleeperOnceWhileItStaysLi
     EXPECT_EQ(wakes.sleeperCount(), 0u);
 }
 
+// Runs every mix of hits and edits up to a length over three admitted sleepers.
+// The edits never repeat an entry, so the list must stay within its storage.
+class SleeperWakeEdits {
+  public:
+    static constexpr std::array<EntityId, 3> kSleepers{2u, 4u, 9u};
+
+    SleeperWakeEdits() {
+        m_wakes.reset(1u);
+        m_wakes.admit(kSleepers);
+    }
+
+    void run(int depth) {
+        runFrom({}, m_wakes.placesOf(0u), depth);
+    }
+
+    int hits() const {
+        return m_hits;
+    }
+
+    int wrong() const {
+        return m_wrong;
+    }
+
+  private:
+    using Places = IRSystem::detail::SleeperWakes::Places;
+
+    enum class Edit { ADD, OVERWRITE_FIRST, ERASE_FIRST, ERASE_LAST, REVERSE, CLEAR };
+
+    void runFrom(const std::vector<EntityId> &ids, const Places &places, int depth) {
+        if (depth == 0) {
+            return;
+        }
+        for (EntityId sleeper : kSleepers) {
+            std::vector<EntityId> next = copyOf(ids);
+            Places nextPlaces = places;
+            hit(sleeper, next, nextPlaces);
+            runFrom(next, nextPlaces, depth - 1);
+        }
+        for (Edit edit :
+             {Edit::ADD,
+              Edit::OVERWRITE_FIRST,
+              Edit::ERASE_FIRST,
+              Edit::ERASE_LAST,
+              Edit::REVERSE,
+              Edit::CLEAR}) {
+            std::vector<EntityId> next = copyOf(ids);
+            apply(edit, next);
+            if (next != ids) {
+                runFrom(next, places, depth - 1);
+            }
+        }
+    }
+
+    // With the storage the preparation reserves.
+    static std::vector<EntityId> copyOf(const std::vector<EntityId> &ids) {
+        std::vector<EntityId> copy;
+        copy.reserve(kSleepers.size());
+        copy.assign(ids.begin(), ids.end());
+        return copy;
+    }
+
+    void hit(EntityId sleeper, std::vector<EntityId> &ids, Places &places) {
+        std::vector<EntityId> expected = ids;
+        if (std::find(ids.begin(), ids.end(), sleeper) == ids.end()) {
+            expected.push_back(sleeper);
+        }
+        const std::size_t capacity = ids.capacity();
+        m_wakes.list(sleeper, places, ids);
+        ++m_hits;
+        m_wrong += ids != expected || ids.capacity() != capacity ? 1 : 0;
+    }
+
+    static void apply(Edit edit, std::vector<EntityId> &ids) {
+        const auto absent = std::find_if(kSleepers.begin(), kSleepers.end(), [&ids](EntityId id) {
+            return std::find(ids.begin(), ids.end(), id) == ids.end();
+        });
+        if (edit == Edit::ADD) {
+            if (absent != kSleepers.end()) {
+                ids.push_back(*absent);
+            }
+            return;
+        }
+        if (ids.empty()) {
+            return;
+        }
+        switch (edit) {
+        case Edit::OVERWRITE_FIRST:
+            if (absent != kSleepers.end()) {
+                ids.front() = *absent;
+            }
+            break;
+        case Edit::ERASE_FIRST:
+            ids.erase(ids.begin());
+            break;
+        case Edit::ERASE_LAST:
+            ids.pop_back();
+            break;
+        case Edit::REVERSE:
+            std::reverse(ids.begin(), ids.end());
+            break;
+        default:
+            ids.clear();
+            break;
+        }
+    }
+
+    IRSystem::detail::SleeperWakes m_wakes;
+    int m_hits = 0;
+    int m_wrong = 0;
+};
+
+TEST(CollisionResponseSleeperWakesTest, AnyEditBetweenHitsLeavesEachSleeperListedOnce) {
+    SleeperWakeEdits edits;
+    edits.run(5);
+    EXPECT_GT(edits.hits(), 5000);
+    EXPECT_EQ(edits.wrong(), 0);
+}
+
 TEST_F(CollisionResponseGatherTest, ListGatherAppendsEachWakeInQueryOrder) {
     makeSite(vec3(0.0f));
     const EntityId first = makeSleeper(vec3(0.0f));
@@ -1140,6 +1258,19 @@ TEST_F(CollisionResponseWakeListTest, RowAfterAClearListsItsSleepersAgain) {
     Response &system = tickFirstBody();
     system.wakeIdsByWorker_.front().clear();
     tickRow(system, m_secondBody);
+    EXPECT_EQ(wokenByEndOf(system), sorted({m_hit, m_alsoHit}));
+}
+
+// The erase moves the entry that stays listed, and the next row hits both.
+TEST_F(CollisionResponseWakeListTest, RowAfterAnEraseListsOnlyTheErasedSleeperAgain) {
+    Response &system = tickFirstBody();
+    std::vector<EntityId> &ids = system.wakeIdsByWorker_.front();
+    const std::vector<EntityId> listed = ids;
+    const std::size_t capacity = ids.capacity();
+    ids.erase(ids.begin());
+    tickRow(system, m_secondBody);
+    EXPECT_EQ(ids, (std::vector<EntityId>{listed[1], listed[0]}));
+    EXPECT_EQ(ids.capacity(), capacity);
     EXPECT_EQ(wokenByEndOf(system), sorted({m_hit, m_alsoHit}));
 }
 

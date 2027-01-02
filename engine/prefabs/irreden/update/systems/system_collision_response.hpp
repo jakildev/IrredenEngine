@@ -208,14 +208,23 @@ class SleeperWakes {
         return placesByWorker_[worker];
     }
 
-    // Appends `sleeper` to an executor's list unless its place there still holds
-    // it. The list decides, so an entry taken out of it is listed again by the
-    // next hit. A sleeper never admitted is appended every time.
+    // Appends `sleeper` to an executor's list unless the list holds it. The
+    // place is only a hint: a caller may edit the list between rows, so a place
+    // that no longer holds the sleeper is looked up again, never taken as proof
+    // that it is absent. A sleeper never admitted is appended every time.
     void
     list(IREntity::EntityId sleeper, Places &places, std::vector<IREntity::EntityId> &ids) const {
         if (const std::uint32_t *record = records_.find(sleeper); record != nullptr) {
             std::uint32_t &place = places[*record];
             if (place < ids.size() && ids[place] == sleeper) {
+                return;
+            }
+            // Most misses are first listings, which read the whole list: a count
+            // vectorizes where a search that can stop early does not.
+            if (std::count(ids.begin(), ids.end(), sleeper) != 0) {
+                place = static_cast<std::uint32_t>(
+                    std::find(ids.begin(), ids.end(), sleeper) - ids.begin()
+                );
                 return;
             }
             place = static_cast<std::uint32_t>(ids.size());
