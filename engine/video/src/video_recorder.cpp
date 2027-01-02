@@ -2,6 +2,7 @@
 
 #include <irreden/ir_math.hpp>
 #include <irreden/ir_profile.hpp>
+#include <irreden/ir_thread_safety.hpp>
 #include <irreden/ir_utility.hpp>
 
 #if IR_VIDEO_HAS_FFMPEG
@@ -176,18 +177,18 @@ struct VideoRecorder::FFmpegState {
     // full queue.
     std::condition_variable queueSpaceCv;
     bool blockWhenQueueFull = false;
-    bool encoderHeld = false;
-    std::deque<std::vector<std::uint8_t>> frameQueue;
-    std::deque<AudioChunk> audioQueue;
-    std::vector<std::vector<std::uint8_t>> freeFramePool;
+    bool encoderHeld IR_GUARDED_BY(queueMutex) = false;
+    std::deque<std::vector<std::uint8_t>> frameQueue IR_GUARDED_BY(queueMutex);
+    std::deque<AudioChunk> audioQueue IR_GUARDED_BY(queueMutex);
+    std::vector<std::vector<std::uint8_t>> freeFramePool IR_GUARDED_BY(queueMutex);
     std::thread workerThread;
-    bool stopRequested = false;
-    bool encodeFailed = false;
-    std::string workerError;
+    bool stopRequested IR_GUARDED_BY(queueMutex) = false;
+    bool encodeFailed IR_GUARDED_BY(queueMutex) = false;
+    std::string workerError IR_GUARDED_BY(queueMutex);
     std::string (*failureOnStop)(void *) = nullptr;
     void *failureContext = nullptr;
     std::size_t maxQueuedAudioChunks = 128;
-    int64_t droppedVideoFrames = 0;
+    int64_t droppedVideoFrames IR_GUARDED_BY(queueMutex) = 0;
 
     ~FFmpegState() {
         if (packet != nullptr) {
@@ -509,8 +510,8 @@ bool VideoRecorder::start(const VideoRecorderConfig &config) {
             FFmpegState::AudioChunk audioChunk;
             bool processAudioChunk = false;
             {
-                std::unique_lock<std::mutex> lock(state->queueMutex);
-                state->queueCv.wait(lock, [state]() {
+                IRThreadSafety::UniqueLock lock(state->queueMutex);
+                state->queueCv.wait(lock, [state]() IR_REQUIRES(state->queueMutex) {
                     return state->stopRequested ||
                            (!state->encoderHeld &&
                             (!state->frameQueue.empty() ||
@@ -797,9 +798,9 @@ bool VideoRecorder::enqueueFrame(std::vector<std::uint8_t> &&frame) {
 #else
     FFmpegState *state = m_state;
     {
-        std::unique_lock<std::mutex> lock(state->queueMutex);
+        IRThreadSafety::UniqueLock lock(state->queueMutex);
         if (state->blockWhenQueueFull) {
-            state->queueSpaceCv.wait(lock, [state]() {
+            state->queueSpaceCv.wait(lock, [state]() IR_REQUIRES(state->queueMutex) {
                 return state->encodeFailed || state->stopRequested ||
                        state->frameQueue.size() < kMaxQueuedVideoFrames;
             });
