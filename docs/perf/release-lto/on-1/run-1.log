@@ -1,0 +1,25 @@
+ir-run: running debug tree <worktree>/build-release-lto
+ir-run: display before wake: CoreGraphics online=1 awake=1 NSScreen=1
+ir-run: display wake requested: /usr/bin/caffeinate -d -u -w 75479 (pid 75552) holds PreventUserIdleDisplaySleep for the run
+ir-run: display ready after 0.1s: CoreGraphics online=1 awake=1 NSScreen=1
+ir-run: <worktree>/engine/tools/bin/ir-acquire benchmark -- <worktree>/build-release-lto/creations/demos/perf_grid/IRPerfGrid --no-overlay --pivot-origin --auto-profile 300 --config-preset configs/perf/million-profiling-off.lua --yaw 0 (timeout: 120s) (window mode: offscreen)
+ir-run: queued on the benchmark lock for 1s; the 120s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded) behind cpu (2 slots taken) ir-build pid 58496 (age 730s)
+ir-run: queued on the benchmark lock for 16s; the 120s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded) behind cpu (2 slots taken) ir-build pid 58496 (age 745s)
+ir-run: queued on the benchmark lock for 31s; the 120s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded) behind cpu (2 slots taken) ir-build pid 58496 (age 760s)
+ir-run: queued on the benchmark lock for 46s; the 120s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded) behind cpu (2 slots taken) ir-build pid 58496 (age 775s)
+ir-run: queued on the benchmark lock for 61s; the 120s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded) behind cpu (2 slots taken) ir-build pid 58496 (age 790s)
+ir-run: queued on the benchmark lock for 76s; the 120s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded) behind cpu (2 slots taken) ir-build pid 58496 (age 805s)
+ir-run: queued on the benchmark lock for 91s; the 120s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded) behind cpu (2 slots taken) ir-build pid 58496 (age 820s)
+ir-run: queued on the benchmark lock for 106s; the 120s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded) behind cpu (2 slots taken) ir-build pid 58496 (age 835s)
+ir-run: queued on the benchmark lock for 121s; the 120s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded) behind cpu (2 slots taken) ir-build pid 58496 (age 850s)
+ir-run: queued on the benchmark lock for 136s; the 120s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded) behind cpu (2 slots taken) ir-build pid 58496 (age 865s)
+ir-run: queued on the benchmark lock for 151s; the 120s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded) behind cpu (2 slots taken) ir-build pid 58496 (age 880s)
+ir-run: queued on the benchmark lock for 166s; the 120s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded) behind cpu (2 slots taken) ir-build pid 58496 (age 895s)
+ir-run: queued on the benchmark lock for 181s; the 120s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded) behind cpu (2 slots taken) ir-build pid 58496 (age 910s)
+ir-run: queued on the benchmark lock for 196s; the 120s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded) behind cpu (2 slots taken) ir-build pid 58496 (age 925s)
+ir-run: queued on the benchmark lock for 211s; the 120s run clock has not started (eligible contention bound IR_QUEUE_TIMEOUT=600s; quiet deferral excluded) behind cpu (2 slots taken) ir-build pid 58496 (age 940s)
+ir-run: benchmark lock granted after 214s; run clock started
+FOG-EVALUATED subjects=1000000.0 sd=0.0 max=1000000 n=225
+ir-run: IRPerfGrid exited cleanly after 8s
+ir-run: QUIET=guarded exe=IRPerfGrid
+ir-run: RESULT=CLEAN exe=IRPerfGrid exit=0
