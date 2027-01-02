@@ -166,15 +166,27 @@ def require_codex(environ=None):
     return found
 
 
-def codex_argv0(environ=None):
-    """The resolved CLI, or the bare name so a missing CLI fails as a missing program.
+def startable_codex(environ=None):
+    """The CLI this host may start; raises ValueError when there is none.
 
-    On Windows a CLI another account can change is refused, not returned.
+    On Windows that is a CLI `protected_cli` has judged. Every caller that
+    starts the CLI, or hands its path to a shell that does, resolves it here
+    or through `codex_argv0`; `codex_executable` alone only finds one.
     """
-    found = codex_executable(environ)
-    if found and is_windows():
-        return protected_cli(found)
-    return found or "codex"
+    found = require_codex(environ)
+    return protected_cli(found) if is_windows() else found
+
+
+def codex_argv0(environ=None):
+    """`startable_codex`; off Windows a missing CLI is the bare name, which
+    fails as a missing program.
+
+    Windows has no bare-name fallback: it resolves one through the current
+    directory ahead of PATH, and a session can write that directory.
+    """
+    if is_windows():
+        return startable_codex(environ)
+    return codex_executable(environ) or "codex"
 
 
 def _windows_library(name):
@@ -399,12 +411,12 @@ def shared_code(root=ROOT):
 
 
 def protected_paths(env, executable, root=ROOT):
-    """What a Windows session runs as the fleet user, for the sandbox-write check.
+    """What a Windows session runs as the fleet user, for the sandbox-rights check.
 
-    `files` are opened for writing, `folders` are tried for a new file and
-    `parents` for a new directory, which is what replacing a folder takes.
-    Windows grants the right to write a file apart from the right to add one
-    to its folder, so every file is named, not its folder alone.
+    Windows grants the rights to a file apart from the rights to its folder,
+    so every file is named, not its folder alone. `folders` hold those files.
+    `parents` hold a folder a launch finds by its place, so a folder added
+    beside it, or put in its place, would be the one that runs.
 
     <executable> is the Codex CLI this launch starts. It decides which
     commands leave the sandbox and starts them, so it is protected like a
@@ -446,17 +458,27 @@ def launch_environment(environ, root=ROOT, windows=None):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--executable", action="store_true",
-                        help="print the Codex CLI the adapter would start; exit 1 if none")
+                        help="print the Codex CLI the adapter would start. Exit 1 and print "
+                             "nothing with none installed; exit 2, the reason on stderr, "
+                             "with one this host will not start")
+    parser.add_argument("--present", action="store_true",
+                        help="exit 0 if a Codex CLI is installed, else 1; print no path, so "
+                             "no caller can start what this found")
     parser.add_argument("--write-shims", metavar="DIR",
                         help="write the Windows tool shims into DIR and print it")
     args = parser.parse_args(argv)
     if args.write_shims:
         print(write_shims(args.write_shims, resolve_bash()))
         return 0
-    found = codex_executable()
-    if not found:
+    if not codex_executable():
         return 1
-    print(found)
+    if args.present:
+        return 0
+    try:
+        print(startable_codex())
+    except (ValueError, OSError) as exc:
+        print(f"fleet_codex_host: {exc}", file=sys.stderr)
+        return 2
     return 0
 
 

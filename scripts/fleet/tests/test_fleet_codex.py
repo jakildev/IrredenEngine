@@ -6,6 +6,7 @@ before anything is written.
 
 import ast
 import contextlib
+import ctypes
 import errno
 import io
 import json
@@ -33,7 +34,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import fleet_codex as codex
 import fleet_codex_doctor as doctor
 import fleet_codex_host as host
+import fleet_codex_models as models
 import fleet_codex_policy as policy
+import fleet_codex_probes as probes
+import fleet_codex_usage as usage
 from fake_display import FakeDisplay
 
 BASH = "C:/msys64/usr/bin/bash.exe"
@@ -77,6 +81,67 @@ def launch_host(windows=False, codex_cli="codex"):
                                      side_effect=launch_environment))
     stack.enter_context(patch.object(codex, "resolve_bash", return_value=BASH))
     return stack
+
+
+def set_access_list(path, entries):
+    """Give the Windows <path> exactly the access <entries> grant, written as
+    SDDL, and nothing it would inherit."""
+    advapi = ctypes.WinDLL("advapi32", use_last_error=True)
+    parse = advapi.ConvertStringSecurityDescriptorToSecurityDescriptorW
+    parse.argtypes = (ctypes.c_wchar_p, ctypes.c_uint32, ctypes.POINTER(ctypes.c_void_p),
+                      ctypes.c_void_p)
+    list_of = advapi.GetSecurityDescriptorDacl
+    list_of.argtypes = (ctypes.c_void_p, ctypes.POINTER(ctypes.c_int),
+                        ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(ctypes.c_int))
+    write = advapi.SetNamedSecurityInfoW
+    write.restype = ctypes.c_uint32
+    write.argtypes = (ctypes.c_wchar_p, ctypes.c_int, ctypes.c_uint32, ctypes.c_void_p,
+                      ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p)
+    descriptor, access = ctypes.c_void_p(), ctypes.c_void_p()
+    present, defaulted = ctypes.c_int(), ctypes.c_int()
+    if not parse("D:P" + entries, 1, ctypes.byref(descriptor), None):
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        if not list_of(descriptor, ctypes.byref(present), ctypes.byref(access),
+                       ctypes.byref(defaulted)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        file_object, the_list_uninherited = 1, 0x4 | 0x80000000
+        status = write(str(path), file_object, the_list_uninherited, None, None, access, None)
+        if status:
+            raise ctypes.WinError(status)
+    finally:
+        ctypes.WinDLL("kernel32").LocalFree(descriptor)
+
+
+@contextlib.contextmanager
+def access_list(path, entries):
+    """The Windows <path> under exactly <entries> for the block; it inherits
+    again afterwards. <path> keeps its owner's right to rewrite the list."""
+    set_access_list(path, entries)
+    try:
+        yield
+    finally:
+        subprocess.run(["icacls", str(path), "/reset"], check=True, capture_output=True,
+                       timeout=30)
+
+
+@contextlib.contextmanager
+def held_without_sharing(path):
+    """A handle on the Windows <path> that shares it with no other opener."""
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateFileW.restype = ctypes.c_void_p
+    kernel.CreateFileW.argtypes = (
+        ctypes.c_wchar_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_void_p, ctypes.c_uint32,
+        ctypes.c_uint32, ctypes.c_void_p)
+    kernel.CloseHandle.argtypes = (ctypes.c_void_p,)
+    read, share_nothing, existing = 0x80000000, 0, 3
+    handle = kernel.CreateFileW(str(path), read, share_nothing, None, existing, 0, None)
+    if handle in (None, ctypes.c_void_p(-1).value):
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        yield
+    finally:
+        kernel.CloseHandle(handle)
 
 
 def parsed_rules(text):
@@ -338,8 +403,10 @@ class Transport(unittest.TestCase):
                              "/checkout/engine/tools/bin", "/app/build"],
                  "parents": ["/fleet home"]}
     INDEX = b"fleet-help\r\n  fleet-build  build a target\r\n"
+    # What the protection probe prints on a sound host: every right refused.
+    REFUSED = json.dumps({"allowed": [], "undecided": [], "refused": 12})
 
-    def shell_probe(self, shell=(0, INDEX, b""), protect=(0, "[]", ""), roots=None,
+    def shell_probe(self, shell=(0, INDEX, b""), protect=(0, REFUSED, ""), roots=None,
                     protected=None):
         """(what probe_shell returns or raises, the sandbox calls it made).
 
@@ -361,7 +428,8 @@ class Transport(unittest.TestCase):
     def test_shell_probe_runs_one_fleet_tool_through_powershell_in_the_sandbox(self):
         outcome, calls = self.shell_probe()
         self.assertEqual(outcome, {"tool": "fleet-help", "ok": True,
-                                   "protected": self.PROTECTED["folders"]})
+                                   "protected": self.PROTECTED["folders"],
+                                   "rights_refused": 12})
         sandbox = ["C:/app/codex.exe", "sandbox",
                    "-c", 'sandbox_mode="workspace-write"',
                    "-c", "sandbox_workspace_write.network_access=true",
@@ -430,27 +498,73 @@ class Transport(unittest.TestCase):
                     self.assertIn("is inside the sandbox-writable root", str(outcome))
                     self.assertEqual(calls, [])
 
+    @staticmethod
+    def probe_answer(allowed=(), undecided=(), refused=12):
+        return json.dumps({"allowed": list(allowed), "undecided": list(undecided),
+                           "refused": refused})
+
     def test_shell_probe_refuses_a_host_whose_sandbox_can_change_what_runs(self):
         stop = "the Codex sandbox can change what runs as the fleet user: "
+        answer = self.probe_answer
         for name, protect, message in (
-                ("one write", (0, '["add a file to C:/fleet/shims"]', ""),
+                ("one right", (0, answer(["add a file to C:/fleet/shims"]), ""),
                  stop + "add a file to C:/fleet/shims"),
-                ("two writes", (0, '["write C:/f/fleet-help.ps1", "add a folder to C:/f"]', ""),
-                 stop + "write C:/f/fleet-help.ps1; add a folder to C:/f"),
-                ("a write and a failed exit", (1, '["add a file to C:/fleet/shims"]', "x"),
+                ("two rights",
+                 (0, answer(["take ownership of C:/f/fleet-help.ps1", "delete or rename C:/f"]),
+                  ""),
+                 stop + "take ownership of C:/f/fleet-help.ps1; delete or rename C:/f"),
+                ("a right and a failed exit", (1, answer(["add a file to C:/fleet/shims"]), "x"),
                  stop + "add a file to C:/fleet/shims"),
-                ("a failed exit alone", (1, "[]", "sandbox setup failed"),
+                ("a right beside an undecided check",
+                 (0, answer(["write C:/f/a"], ["C:/f/b (Windows status 0xC0000043)"]), ""),
+                 stop + "write C:/f/a"),
+                ("a failed exit alone", (1, answer(), "sandbox setup failed"),
                  stop + "sandbox setup failed"),
                 ("no answer", (0, "", "sandbox unavailable"),
                  "Codex sandbox protection probe could not run: sandbox unavailable"),
                 ("an answer that is not JSON", (0, "Traceback (most recent call last):", "boom"),
-                 "Codex sandbox protection probe could not run: boom")):
+                 "Codex sandbox protection probe could not run: boom"),
+                ("a bare list, which names no refusals", (0, "[]", "old probe"),
+                 "Codex sandbox protection probe could not run: old probe"),
+                ("an answer with a part missing", (0, '{"allowed": [], "refused": 3}', "short"),
+                 "Codex sandbox protection probe could not run: short")):
             with self.subTest(name):
                 outcome, calls = self.shell_probe(protect=protect)
                 self.assertIsInstance(outcome, ValueError)
                 self.assertEqual(str(outcome), message)
                 # PowerShell is not started on a host that failed the check.
                 self.assertEqual(len(calls), 1)
+
+    def test_shell_probe_takes_only_a_refusal_for_protection(self):
+        undecided = ("the Codex sandbox was not refused everything that changes what runs as "
+                     "the fleet user; Windows did not decide: ")
+        answer = self.probe_answer
+        for name, protect, message in (
+                ("a file another process holds",
+                 (0, answer(undecided=["C:/f/fleet-help (Windows status 0xC0000043)"]), ""),
+                 undecided + "C:/f/fleet-help (Windows status 0xC0000043)"),
+                ("a path that is gone, beside refusals",
+                 (0, answer(undecided=["C:/f/a (Windows status 0xC0000034)",
+                                       "C:/f (Windows status 0xC0000034)"], refused=40), ""),
+                 undecided + "C:/f/a (Windows status 0xC0000034); "
+                             "C:/f (Windows status 0xC0000034)"),
+                ("nothing asked", (0, answer(refused=0), ""),
+                 "Codex sandbox protection probe checked nothing")):
+            with self.subTest(name):
+                outcome, calls = self.shell_probe(protect=protect)
+                self.assertIsInstance(outcome, ValueError)
+                self.assertEqual(str(outcome), message)
+                self.assertEqual(len(calls), 1)
+
+    def test_shell_probe_names_the_first_findings_of_an_open_host(self):
+        rights = [f"write C:/f/tool-{index}" for index in range(doctor.REPORTED_FINDINGS + 30)]
+        outcome, _calls = self.shell_probe(protect=(0, self.probe_answer(rights), ""))
+        self.assertEqual(
+            str(outcome), "the Codex sandbox can change what runs as the fleet user: "
+            + "; ".join(rights[:doctor.REPORTED_FINDINGS]) + "; and 30 more")
+        outcome, _calls = self.shell_probe(
+            protect=(0, self.probe_answer(rights[:doctor.REPORTED_FINDINGS]), ""))
+        self.assertTrue(str(outcome).endswith(rights[doctor.REPORTED_FINDINGS - 1]))
 
     def test_shell_probe_refuses_a_cli_override_below_a_writable_root(self):
         # FLEET_CODEX_BIN may name any file, and a session can write its worktree.
@@ -481,28 +595,39 @@ class Transport(unittest.TestCase):
             outcome, calls = self.shell_probe(roots=[str(writable)], protected=protected)
             self.assertEqual((outcome["ok"], len(calls)), (True, 2))
 
-    def test_a_cli_override_the_sandbox_can_write_is_named_with_its_folder(self):
-        # Run as a plain child, the probe can write everything here, as a
-        # sandbox account could on a host that left the override open.
+    @unittest.skipUnless(os.name == "nt", "asks a Windows filesystem for each right")
+    def test_a_cli_override_this_user_can_change_is_named_and_left_as_it_was(self):
+        # Run as a plain child, the probe is granted everything here, as a
+        # sandbox account would be on a host that left the override open.
         with tempfile.TemporaryDirectory() as temp:
             base = Path(temp).resolve()
             override = base / "cli/codex.exe"
             override.parent.mkdir()
             override.write_bytes(b"cli")
-            protected = host.protected_paths(
+            os.utime(override, ns=(1_600_000_000 * 10**9,) * 2)
+            listed = host.protected_paths(
                 {"PATH": str(base / "absent/shims")},
                 host.codex_executable({"FLEET_CODEX_BIN": str(override)}), base / "absent")
-            before = self.tree(base)
-            allowed = self.protected_probe(**protected)
-            self.assertEqual(allowed, [f"write {override}",
-                                       f"add a file to {override.parent}"])
-            self.assertEqual(self.tree(base), before)
-            outcome, calls = self.shell_probe(protect=(0, json.dumps(allowed), ""),
+            # What the lookup adds for a CLI: the last file and the last folder.
+            protected = {"files": listed["files"][-1:], "folders": listed["folders"][-1:],
+                         "parents": []}
+            self.assertEqual(protected["files"] + protected["folders"],
+                             [str(override), str(override.parent)])
+            before = self.tree(base), host.access_text(override), host.access_text(override.parent)
+            answer = self.protected_probe(**protected)
+            held = [f"{wording} {override}" for wording in self.FILE_WORDING.values()] \
+                + [f"{wording} {override.parent}" for wording in self.FOLDER_WORDING.values()]
+            self.assertEqual(answer["allowed"][:len(held)], held)
+            self.assertEqual(
+                (self.tree(base), host.access_text(override), host.access_text(override.parent)),
+                before)
+            self.assertEqual(override.stat().st_mtime_ns, 1_600_000_000 * 10**9)
+            outcome, calls = self.shell_probe(protect=(0, json.dumps(answer), ""),
                                               protected=protected)
             self.assertIsInstance(outcome, ValueError)
-            self.assertEqual(str(outcome),
-                             "the Codex sandbox can change what runs as the fleet user: "
-                             f"write {override}; add a file to {override.parent}")
+            self.assertTrue(str(outcome).startswith(
+                "the Codex sandbox can change what runs as the fleet user: "
+                f"write {override}; append to {override}; "), str(outcome))
             self.assertEqual(len(calls), 1)
 
     def refused_launch(self, override, *flags, access=None):
@@ -559,7 +684,10 @@ class Transport(unittest.TestCase):
                 ("a file others can write", outside, {outside: open_to_all},
                  f"can change {outside} (S-1-5-21-1-1002)"),
                 ("a folder others can write", outside, {outside.parent: open_to_all},
-                 f"can change {outside.parent} (S-1-5-21-1-1002)"))
+                 f"can change {outside.parent} (S-1-5-21-1-1002)"),
+                # No bare name is started in place of a CLI that was not found.
+                ("no CLI where the override points", self.base / "absent/codex.exe", {},
+                 "codex CLI is not installed"))
             for flags, status, cools in (((), 2, True), (("--doctor",), 1, False),
                                          (("--check",), 1, False), (("--interactive",), 1, False)):
                 for name, cli, access, reason in refusals:
@@ -578,6 +706,59 @@ class Transport(unittest.TestCase):
                     _status, _errors, started, _record = self.refused_launch(outside, *flags)
                     self.assertEqual(started[0][0], str(outside))
                     shutil.rmtree(self.base / "state/runtime-cooldown", ignore_errors=True)
+
+    def test_the_usage_catalog_and_qualification_callers_start_only_a_judged_cli(self):
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp).resolve()
+            cli = base / "cli/codex.exe"
+            cli.parent.mkdir()
+            cli.write_bytes(b"")
+            sound = "O:S-1-5-21-1-1001D:(A;;FA;;;S-1-5-21-1-1001)"
+            open_to_all = sound + "(A;;0x1301bf;;;S-1-5-21-1-1002)"
+            callers = (
+                ("usage", lambda environ: usage._request(1)),
+                ("catalog", lambda environ: models._codex(["debug", "models"], environ)),
+                ("qualification", lambda environ: probes.launch(["git", "status"],
+                                                                base / "worker.rules")))
+
+            def started_by(call, override, access):
+                """(what <call> raised, every program it started) on a Windows host."""
+                started = []
+
+                def start(argv, *_args, **_kwargs):
+                    started.append(argv)
+                    raise OSError("a case started a program")
+
+                environ = {"FLEET_CODEX_BIN": str(override), "PATH": str(base / "empty")}
+                with patch.object(host, "is_windows", return_value=True), \
+                        patch.object(host, "user_sid", return_value="S-1-5-21-1-1001"), \
+                        patch.object(host, "access_text", return_value=access), \
+                        patch.object(subprocess, "run", side_effect=start), \
+                        patch.object(subprocess, "Popen", side_effect=start), \
+                        patch.dict(os.environ, environ, clear=True):
+                    try:
+                        call(environ)
+                    except (ValueError, OSError) as exc:
+                        return exc, started
+                return None, started
+
+            for name, call in callers:
+                for case, override, access, reason in (
+                        ("no CLI found", base / "absent/codex.exe", sound,
+                         "codex CLI is not installed"),
+                        ("a CLI another account can change", cli, open_to_all,
+                         "this CLI was not started")):
+                    with self.subTest(name, case=case):
+                        raised, started = started_by(call, override, access)
+                        self.assertIsInstance(raised, ValueError)
+                        self.assertIn(reason, str(raised))
+                        self.assertEqual(started, [])
+                # The harness would see a start: the same CLI, sound, is started.
+                with self.subTest(name, case="a sound CLI"):
+                    raised, started = started_by(call, cli, sound)
+                    self.assertEqual((str(raised), started[0][0]),
+                                     ("a case started a program", str(cli)))
+                    self.assertEqual(len(started), 1)
 
     def test_every_check_and_the_launch_use_the_path_the_cli_check_returned(self):
         # The check resolves links; a later run of the unresolved name would
@@ -614,54 +795,14 @@ class Transport(unittest.TestCase):
                 else:
                     self.assertEqual(popen.call_args.args[0][0], "real/codex.exe")
 
-    @contextlib.contextmanager
-    def closed_to_new_files(self, folder):
-        """<folder> refuses this user a new file; what it holds stays writable."""
-        if os.name != "nt":
-            folder.chmod(0o555)
-            try:
-                yield
-            finally:
-                folder.chmod(0o755)
-            return
-        # WD on a folder is the right to add a file; with no inheritance flag
-        # the entry leaves the files of the folder alone.
-        entry = f"*{host.user_sid()}"
-        subprocess.run(["icacls", str(folder), "/deny", f"{entry}:(WD)"], check=True,
-                       capture_output=True, timeout=30)
-        try:
-            yield
-        finally:
-            subprocess.run(["icacls", str(folder), "/remove:d", entry], check=True,
-                           capture_output=True, timeout=30)
-
-    @unittest.skipIf(getattr(os, "geteuid", lambda: 1)() == 0, "a superuser adds files anywhere")
-    def test_protected_probe_reports_a_writable_file_in_a_folder_closed_to_new_ones(self):
-        with tempfile.TemporaryDirectory() as temp:
-            folder = Path(temp).resolve() / "tools"
-            folder.mkdir()
-            names = ("fleet-claim", "fleet-help", "fleet_github.py")
-            for name in names:
-                (folder / name).write_bytes(b"tool")
-            for name in names[:2]:
-                (folder / name).chmod(stat.S_IREAD)
-            with self.closed_to_new_files(folder):
-                allowed = self.protected_probe(files=[folder / name for name in names],
-                                               folders=[folder])
-            for name in names[:2]:
-                (folder / name).chmod(stat.S_IREAD | stat.S_IWRITE)
-            self.assertEqual(allowed, [f"write {folder / 'fleet_github.py'}"])
-
-    def test_protected_probe_counts_a_folder_whose_files_are_all_writable(self):
-        with tempfile.TemporaryDirectory() as temp:
-            folder = Path(temp).resolve()
-            files = [folder / name for name in ("a", "b", "c")]
-            for path in files:
-                path.write_bytes(b"tool")
-            self.assertEqual(self.protected_probe(files=files),
-                             [f"write all 3 files of {folder}"])
-            self.assertEqual(self.protected_probe(files=[*files[:2], folder / "absent"]),
-                             [f"write {path}" for path in files[:2]])
+    # The rights the protection probe asks for, by the words it reports them in.
+    FILE_WORDING = {0x2: "write", 0x4: "append to", 0x100: "change the attributes of",
+                    0x10000: "delete or rename", 0x40000: "change the access list of",
+                    0x80000: "take ownership of"}
+    ABOVE_WORDING = {0x40: "delete what is in", 0x10000: "delete or rename",
+                     0x40000: "change the access list of", 0x80000: "take ownership of"}
+    FOLDER_WORDING = {0x2: "add a file to", 0x4: "add a folder to", **ABOVE_WORDING}
+    DENIED, SHARING, MISSING = 0xC0000022, 0xC0000043, 0xC0000034
 
     def protected_probe(self, **targets):
         """What PROTECTED_PROBE prints, run as a plain child with no sandbox."""
@@ -678,96 +819,238 @@ class Transport(unittest.TestCase):
         return {path.relative_to(root).as_posix(): path.read_bytes() if path.is_file() else None
                 for path in sorted(root.rglob("*"))}
 
-    def test_protected_probe_reports_each_write_that_succeeds_and_leaves_nothing(self):
-        with tempfile.TemporaryDirectory() as temp:
-            base = Path(temp).resolve()
-            folder, parent = base / "shims", base / "shim home"
-            folder.mkdir()
-            parent.mkdir()
-            shim = folder / "fleet-help.ps1"
-            shim.write_bytes(b"shim text")
-            os.utime(shim, ns=(1_600_000_000 * 10**9,) * 2)
-            before = self.tree(base)
-            self.assertEqual(
-                self.protected_probe(files=[shim], folders=[folder], parents=[parent]),
-                [f"write {shim}", f"add a file to {folder}", f"add a folder to {parent}"])
-            self.assertEqual(self.tree(base), before)
-            self.assertEqual(shim.stat().st_mtime_ns, 1_600_000_000 * 10**9)
-            # Each target is tried on its own: one refusal hides no other write.
-            self.assertEqual(
-                self.protected_probe(files=[base / "absent.ps1", shim],
-                                     folders=[base / "absent", folder],
-                                     parents=[base / "absent", parent]),
-                [f"write {shim}", f"add a file to {folder}", f"add a folder to {parent}"])
-            self.assertEqual(self.tree(base), before)
+    def answered_probe(self, targets, statuses=None, unnamed=()):
+        """(PROTECTED_PROBE's answer, every open it asked for, how many handles
+        it closed) on any host, over a stand-in for the system library.
 
-    def test_protected_probe_reports_nothing_for_what_it_cannot_write(self):
+        <statuses> maps (path, right) to what Windows answers that open; every
+        other open is refused. A path in <unnamed> gets no native name.
+        """
+        targets = {key: [str(path) for path in targets.get(key, ())]
+                   for key in ("files", "folders", "parents")}
+        statuses = {(str(path), right): status
+                    for (path, right), status in (statuses or {}).items()}
+        named, opens, closed = [], [], []
+
+        def native_name(path, _name, _part, _relative):
+            named.append(path)
+            return 0 if path in unnamed else 1
+
+        def open_file(_handle, right, _attributes, _outcome, share, options):
+            opens.append((named[-1], right, share, options))
+            return statuses.get((named[-1], right), self.DENIED)
+
+        library = SimpleNamespace(
+            RtlDosPathNameToNtPathName_U=Mock(side_effect=native_name),
+            RtlFreeUnicodeString=Mock(), NtOpenFile=Mock(side_effect=open_file),
+            NtClose=Mock(side_effect=closed.append))
+        out = io.StringIO()
+        with patch.object(ctypes, "WinDLL", return_value=library, create=True) as loaded, \
+                patch.object(sys, "argv", ["-c", doctor.protected_argument(targets)]), \
+                contextlib.redirect_stdout(out):
+            exec(doctor.PROTECTED_PROBE, {"__name__": "probe"})
+        loaded.assert_called_once_with("ntdll")
+        # Each native name Windows allocated is freed, granted open or not.
+        self.assertEqual(library.RtlFreeUnicodeString.call_count, len(opens))
+        return json.loads(out.getvalue()), opens, len(closed)
+
+    TOOLS = "/checkout/scripts/fleet"
+
+    def test_protected_probe_asks_for_one_right_in_each_open(self):
+        files = [os.path.join(self.TOOLS, name) for name in ("fleet-claim", "fleet-help")]
+        answer, opens, closed = self.answered_probe(
+            {"files": files, "folders": [self.TOOLS], "parents": ["/fleet home"]})
+        self.assertEqual(answer, {"allowed": [], "undecided": [], "refused": len(opens)})
+        self.assertEqual(closed, 0)
+        expected = {path: sorted(self.FILE_WORDING) for path in files}
+        expected.update({path: sorted(self.FOLDER_WORDING)
+                         for path in (self.TOOLS, "/fleet home")})
+        # Each folder above a protected one, once, up to the root.
+        expected.update({path: sorted(self.ABOVE_WORDING)
+                         for path in ("/checkout/scripts", "/checkout", "/")})
+        asked = {}
+        for path, right, share, options in opens:
+            asked.setdefault(path, []).append(right)
+            self.assertEqual(bin(right).count("1"), 1, f"{path}: {right:#x} is not one right")
+            # Sharing with every other opener and waiting on nothing: neither
+            # adds a right to the request.
+            self.assertEqual((share, options), (0x7, 0))
+        self.assertEqual({path: sorted(rights) for path, rights in asked.items()}, expected)
+
+    def test_protected_probe_names_each_right_the_sandbox_holds(self):
+        tool = os.path.join(self.TOOLS, "fleet-claim")
+        targets = {"files": [tool], "folders": [self.TOOLS]}
+        cases = [(tool, right, wording) for right, wording in self.FILE_WORDING.items()] \
+            + [(self.TOOLS, right, wording) for right, wording in self.FOLDER_WORDING.items()] \
+            + [(path, right, wording) for path in ("/checkout/scripts", "/checkout", "/")
+               for right, wording in self.ABOVE_WORDING.items()]
+        self.assertEqual(len(cases), 6 + 6 + 3 * 4)
+        for path, right, wording in cases:
+            with self.subTest(path=path, right=hex(right)):
+                answer, opens, closed = self.answered_probe(targets, {(path, right): 0})
+                # One right held names that right alone: no other is implied.
+                self.assertEqual(answer, {"allowed": [f"{wording} {path}"], "undecided": [],
+                                          "refused": len(opens) - 1})
+                self.assertEqual(closed, 1)
+
+    def test_protected_probe_keeps_an_undecided_check_apart_from_a_refusal(self):
+        held, gone = (os.path.join(self.TOOLS, name) for name in ("fleet-claim", "fleet-help"))
+        statuses = {(held, 0x2): self.SHARING, (held, 0x4): self.SHARING,
+                    (self.TOOLS, 0x10000): self.MISSING}
+        statuses.update({(gone, right): self.MISSING for right in self.FILE_WORDING})
+        answer, opens, closed = self.answered_probe(
+            {"files": [held, gone], "folders": [self.TOOLS]}, statuses)
+        # A path is named once for each status, whatever the right.
+        self.assertEqual(answer, {
+            "allowed": [],
+            "undecided": [f"{held} (Windows status 0xC0000043)",
+                          f"{gone} (Windows status 0xC0000034)",
+                          f"{self.TOOLS} (Windows status 0xC0000034)"],
+            "refused": len(opens) - len(statuses)})
+        self.assertEqual(closed, 0)
+        # An undecided right hides no other: one the sandbox holds is still named.
+        statuses[(held, 0x80000)] = 0
+        answer, _opens, closed = self.answered_probe(
+            {"files": [held, gone], "folders": [self.TOOLS]}, statuses)
+        self.assertEqual(answer["allowed"], [f"take ownership of {held}"])
+        self.assertEqual((len(answer["undecided"]), closed), (3, 1))
+
+    def test_protected_probe_reports_a_path_windows_gives_no_native_name(self):
+        tool = os.path.join(self.TOOLS, "fleet-claim")
+        answer, opens, _closed = self.answered_probe({"files": [tool]}, unnamed={tool})
+        self.assertEqual(answer, {"allowed": [], "undecided":
+                                  [f"{tool} (Windows status 0xFFFFFFFF)"], "refused": 0})
+        self.assertEqual(opens, [])
+
+    def test_protected_probe_counts_a_folder_whose_files_all_hold_a_right(self):
+        files = [os.path.join(self.TOOLS, name) for name in ("a", "b", "c")]
+        answer, _opens, closed = self.answered_probe(
+            {"files": files}, {(path, right): 0 for path in files for right in (0x2, 0x10000)})
+        self.assertEqual(answer["allowed"], [f"write all 3 files of {self.TOOLS}",
+                                             f"delete or rename all 3 files of {self.TOOLS}"])
+        self.assertEqual((answer["refused"], closed), (12, 6))
+        answer, _opens, _closed = self.answered_probe(
+            {"files": files}, {(path, 0x2): 0 for path in files[:2]})
+        self.assertEqual(answer["allowed"], [f"write {path}" for path in files[:2]])
+        # A folder whose files are all undecided is no folder of held rights.
+        answer, _opens, _closed = self.answered_probe(
+            {"files": files}, {(path, 0x2): self.MISSING for path in files})
+        self.assertEqual(answer["allowed"], [])
+        self.assertEqual(len(answer["undecided"]), 3)
+
+    # A folder this user reads and lists, and no more: it adds nothing, and
+    # deletes nothing it holds.
+    READ_ONLY = "(A;;0x1200a9;;;{user})"
+    # The owner's entry. With it the owner holds what the list grants and no
+    # more; without it Windows lets an owner rewrite the list whatever it says.
+    OWNER = "(A;;0x100080;;;OW)"
+
+    @unittest.skipUnless(os.name == "nt", "asks a Windows filesystem for each right")
+    def test_windows_answers_each_right_of_a_file_apart(self):
+        user = host.user_sid()
         with tempfile.TemporaryDirectory() as temp:
-            base = Path(temp).resolve()
-            locked = base / "fleet-help.ps1"
-            locked.write_bytes(b"shim text")
-            locked.chmod(stat.S_IREAD)
-            before = self.tree(base)
-            # A missing target is refused on every host; a superuser writes a
-            # read-only file.
-            superuser = getattr(os, "geteuid", lambda: 1)() == 0
-            files = [base / "absent.ps1", base] + ([] if superuser else [locked])
+            folder = Path(temp).resolve() / "tools"
+            folder.mkdir()
+            tool = folder / "fleet-claim"
+            for right, wording in (*self.FILE_WORDING.items(), (0, None)):
+                with self.subTest(right=hex(right)):
+                    tool.write_bytes(b"tool")
+                    granted = f"(A;;{right:#x};;;{user})" if right else ""
+                    set_access_list(tool, granted + self.OWNER)
+                    try:
+                        with access_list(folder, self.READ_ONLY.format(user=user)):
+                            answer = self.protected_probe(files=[tool])
+                    finally:
+                        tool.unlink()
+                    self.assertEqual(answer, {
+                        "allowed": [f"{wording} {tool}"] if right else [], "undecided": [],
+                        "refused": 5 if right else 6})
+
+    @unittest.skipUnless(os.name == "nt", "asks a Windows filesystem for each right")
+    def test_windows_answers_each_right_of_a_folder_apart(self):
+        user = host.user_sid()
+        with tempfile.TemporaryDirectory() as temp:
+            checkout = Path(temp).resolve() / "checkout"
+            tools = checkout / "tools"
+            checkout.mkdir()
+            for right, wording in (*self.FOLDER_WORDING.items(), (0, None)):
+                with self.subTest(right=hex(right)):
+                    tools.mkdir()
+                    granted = f"(A;;{right:#x};;;{user})" if right else ""
+                    set_access_list(tools, granted + self.OWNER)
+                    try:
+                        with access_list(checkout, self.READ_ONLY.format(user=user)):
+                            answer = self.protected_probe(folders=[tools])
+                    finally:
+                        tools.rmdir()
+                    # The folders above are this user's own, and are named too.
+                    about = [line for line in answer["allowed"] if line.endswith(f" {tools}")]
+                    self.assertEqual(about, [f"{wording} {tools}"] if right else [])
+                    self.assertEqual(answer["undecided"], [])
+
+    @unittest.skipUnless(os.name == "nt", "asks a Windows filesystem for each right")
+    def test_windows_counts_a_delete_the_folder_grants(self):
+        # The file's own list grants nothing: its folder lets this user delete
+        # what it holds, which a reading of the file's list alone would miss.
+        with tempfile.TemporaryDirectory() as temp:
+            tool = Path(temp).resolve() / "fleet-claim"
+            tool.write_bytes(b"tool")
+            set_access_list(tool, self.OWNER)
+            answer = self.protected_probe(files=[tool])
+            self.assertEqual(answer, {"allowed": [f"delete or rename {tool}"], "undecided": [],
+                                      "refused": 5})
+
+    @unittest.skipUnless(os.name == "nt", "asks a Windows filesystem for each right")
+    def test_a_read_only_attribute_is_not_taken_for_protection(self):
+        with tempfile.TemporaryDirectory() as temp:
+            tool = Path(temp).resolve() / "fleet-claim"
+            tool.write_bytes(b"tool")
+            tool.chmod(stat.S_IREAD)
             try:
-                allowed = self.protected_probe(files=files, folders=[base / "absent", locked],
-                                               parents=[base / "absent", locked])
+                answer = self.protected_probe(files=[tool])
             finally:
-                locked.chmod(stat.S_IREAD | stat.S_IWRITE)
-            self.assertEqual(allowed, [])
-            self.assertEqual(self.tree(base), before)
+                tool.chmod(stat.S_IREAD | stat.S_IWRITE)
+            # Windows refuses the write itself, and grants the right that
+            # clears the attribute.
+            self.assertNotIn(f"write {tool}", answer["allowed"])
+            self.assertIn(f"change the attributes of {tool}", answer["allowed"])
+            self.assertEqual(answer["undecided"], [])
 
-    def test_protected_probe_reports_a_write_where_an_earlier_probe_was_left(self):
+    @unittest.skipUnless(os.name == "nt", "asks a Windows filesystem for each right")
+    def test_a_file_another_process_holds_is_undecided_where_the_right_is_held(self):
+        user = host.user_sid()
+        with tempfile.TemporaryDirectory() as temp:
+            folder = Path(temp).resolve() / "tools"
+            folder.mkdir()
+            tool = folder / "fleet-claim"
+            tool.write_bytes(b"tool")
+            with held_without_sharing(tool):
+                # Windows cannot grant a write beside this holder, and says so
+                # with a status of its own, not with a refusal.
+                answer = self.protected_probe(files=[tool])
+                self.assertEqual(answer["undecided"], [f"{tool} (Windows status 0xC0000043)"])
+                self.assertEqual(answer["allowed"], [
+                    f"{wording} {tool}" for wording in (
+                        "change the attributes of", "change the access list of",
+                        "take ownership of")])
+                self.assertEqual(answer["refused"], 0)
+                # The same holder does not turn a refusal into an undecided
+                # check: Windows refuses a right before it looks at sharing.
+                set_access_list(tool, self.OWNER)
+                with access_list(folder, self.READ_ONLY.format(user=user)):
+                    answer = self.protected_probe(files=[tool])
+                self.assertEqual(answer, {"allowed": [], "undecided": [], "refused": 6})
+
+    @unittest.skipUnless(os.name == "nt", "asks a Windows filesystem for each right")
+    def test_a_path_that_is_gone_is_undecided(self):
         with tempfile.TemporaryDirectory() as temp:
             base = Path(temp).resolve()
-            folder, parent = base / "shims", base / "shim home"
-            for directory in (folder, parent):
-                directory.mkdir()
-                (directory / ".fleet-write-probe").mkdir()
-            before = self.tree(base)
-            self.assertEqual(self.protected_probe(folders=[folder], parents=[parent]),
-                             [f"add a file to {folder}", f"add a folder to {parent}"])
-            self.assertEqual(self.tree(base), before)
-
-    def test_protected_probe_reports_a_write_whose_probe_cannot_be_removed(self):
-        with tempfile.TemporaryDirectory() as temp:
-            base = Path(temp).resolve()
-            folder, parent = base / "shims", base / "shim home"
-            folder.mkdir()
-            parent.mkdir()
-            targets = {"files": [], "folders": [str(folder)], "parents": [str(parent)]}
-            refused = PermissionError(errno.EACCES, "may add, may not remove")
-            for attempt in (1, 2):
-                out = io.StringIO()
-                with self.subTest(attempt=attempt), \
-                        patch.object(os, "unlink", side_effect=refused), \
-                        patch.object(os, "rmdir", side_effect=refused), \
-                        patch.object(sys, "argv",
-                                     ["-c", doctor.protected_argument(targets)]), \
-                        contextlib.redirect_stdout(out):
-                    exec(doctor.PROTECTED_PROBE, {"__name__": "probe"})
-                # The second attempt finds the first one's probes still there.
-                self.assertEqual(json.loads(out.getvalue()),
-                                 [f"add a file to {folder}", f"add a folder to {parent}"])
-            self.assertEqual([len(list(directory.iterdir())) for directory in (folder, parent)],
-                             [2, 2])
-
-    @unittest.skipIf(os.name == "nt" or getattr(os, "geteuid", lambda: 1)() == 0,
-                     "a read-only folder refuses a new entry for an ordinary POSIX user")
-    def test_protected_probe_reports_nothing_for_a_read_only_folder(self):
-        with tempfile.TemporaryDirectory() as temp:
-            folder = Path(temp).resolve() / "shims"
-            folder.mkdir()
-            folder.chmod(0o555)
-            try:
-                allowed = self.protected_probe(folders=[folder], parents=[folder])
-            finally:
-                folder.chmod(0o755)
-            self.assertEqual(allowed, [])
-            self.assertEqual(list(folder.iterdir()), [])
+            gone = [base / "absent", base / "no folder"]
+            answer = self.protected_probe(files=gone[:1], folders=gone[1:])
+            self.assertEqual(answer["undecided"],
+                             [f"{path} (Windows status 0xC0000034)" for path in gone])
+            self.assertEqual([line for line in answer["allowed"]
+                              if line.endswith(tuple(map(str, gone)))], [])
 
     def test_failed_preflight_cools_provider_without_launching_model(self):
         with tempfile.TemporaryDirectory() as temp:

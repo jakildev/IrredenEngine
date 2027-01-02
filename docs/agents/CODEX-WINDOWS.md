@@ -83,8 +83,9 @@ The launch prompt carries these rules for the model
 - **Finds the CLI itself.** `FLEET_CODEX_BIN` when set, else `codex.exe` on
   `PATH`, else the newest `codex.exe` under
   `%LOCALAPPDATA%\OpenAI\Codex\bin\`, where the desktop app installs it. The
-  dispatcher asks the same function, so a host with only the desktop app is
-  a Codex host.
+  dispatcher asks the same lookup whether one is installed
+  (`fleet_codex_host.py --present`, which prints no path), so a host with only
+  the desktop app is a Codex host.
 - **Keeps the shims where the sandbox cannot write.** They live in
   `~/.fleet/codex-shims/<id>`, one directory per tool checkout, so a launch
   from a second checkout never repoints a running session. An allowed command
@@ -100,20 +101,36 @@ The launch prompt carries these rules for the model
   `--check` refuse a CLI inside a writable root, and one that an account
   other than the fleet user, the system or an administrator can change. The
   second part reads the access lists of the file, its folder and each folder
-  above, and runs no program; the usage probe makes it too. A
-  `FLEET_CODEX_BIN` override is checked like any other CLI. Every later check
-  and the launch use the path this one returned, with its links resolved.
-- **Adds a `shell` preflight.** Inside the sandbox it tries to open for
-  writing every shim, every file of `scripts/fleet` (its `tests/` left out),
-  `engine/tools/bin` and `engine/tools/lib`, and the CLI, and to add a file to
-  each of their folders. It then runs one shim. The launch fails if any write
-  succeeds or the tool's own output does not come back.
+  above, and runs no program. A `FLEET_CODEX_BIN` override is checked like
+  any other CLI. Every later check and the launch use the path this one
+  returned, with its links resolved.
+- **Starts no other CLI anywhere.** The usage probe, the model-catalog check,
+  the qualification harness and the version query of `setup-windows.sh` start
+  only a CLI that passed the same access-list reading
+  (`startable_codex` in [`fleet_codex_host.py`](../../scripts/fleet/fleet_codex_host.py);
+  `--executable` from a shell). With no CLI found they start nothing: Windows
+  would look for a bare `codex` in the current directory first, which a
+  session can write.
+- **Adds a `shell` preflight.** Inside the sandbox, under the session's own
+  token, it asks Windows for each right that changes what runs as the fleet
+  user, one right to an open, and writes nothing. For every shim, every file
+  of `scripts/fleet` (its `tests/` left out), `engine/tools/bin` and
+  `engine/tools/lib`, and the CLI: write, append, change attributes, delete or
+  rename, rewrite the access list, take ownership. For each of their folders:
+  add a file, add a folder, delete what it holds, and the last three. For each
+  folder above those: all but the two additions. It then runs one shim. The
+  launch passes only if Windows refuses every right and the tool's own output
+  comes back. A right Windows grants fails it by name; an answer that is
+  neither (a path that is gone, a file another process holds) fails it as
+  undecided.
 
 A launch that fails either check records the usual 15-minute Codex cooldown.
 The two read differently on purpose. An access list can grant the sandbox
-account's group a write that a session's own token still refuses (the main
-clone's did on the qualified host), so the tools are judged by trying. The CLI
-runs that trial, so it has to pass the stricter reading first.
+account's group a right that a session's own token is still refused (the main
+clone's did on the qualified host), and a folder can grant the deletion of a
+file whose own list grants nothing, so the tools are judged by asking under
+that token. The CLI runs that trial, so it has to pass the stricter reading
+first.
 
 ## Host setup
 
@@ -127,9 +144,10 @@ runs that trial, so it has to pass the stricter reading first.
    A checkout in a folder every local account can write (`C:\msys64\tmp`)
    fails the `shell` preflight, and a CLI below `C:\msys64` is refused before
    it starts.
-5. `scripts/fleet/setup-windows.sh` reports the CLI it found. Run it from an
-   MSYS2 shell that Windows started: MSYS2's Bash started from Git Bash loses
-   `LOCALAPPDATA`, and the lookup then reports no CLI.
+5. `scripts/fleet/setup-windows.sh` reports the CLI it will start and its
+   version, or the account and path that made it refuse the one installed.
+   Run it from an MSYS2 shell that Windows started: MSYS2's Bash started from
+   Git Bash loses `LOCALAPPDATA`, and the lookup then reports no CLI.
 6. From a dedicated worktree: `fleet-codex --role worker --check`, then
    `fleet-codex --role worker --doctor`. On Windows the doctor also prints a
    `shell` row.

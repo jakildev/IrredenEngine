@@ -205,8 +205,28 @@ class CodexExecutable(Sandbox):
             with patch.object(host, "access_text", return_value="O:SYD:(A;;FA;;;WD)"), \
                     self.assertRaisesRegex(ValueError, "this CLI was not started"):
                 host.codex_argv0(environ)
-            self.assertEqual(host.codex_argv0({"FLEET_CODEX_BIN": str(self.temp / "absent")}),
-                             "codex")
+            # Windows would look for a bare name in the current directory first.
+            with self.assertRaisesRegex(ValueError, "^codex CLI is not installed"):
+                host.codex_argv0({"FLEET_CODEX_BIN": str(self.temp / "absent")})
+
+    def test_the_startable_cli_is_judged_on_windows_alone(self):
+        stub = executable(self.temp / "stub/codex.exe")
+        environ = {"FLEET_CODEX_BIN": str(stub)}
+        missing = {"FLEET_CODEX_BIN": str(self.temp / "absent")}
+        for windows in (True, False):
+            with self.subTest(windows=windows), \
+                    patch.object(host, "is_windows", return_value=windows), \
+                    patch.object(host, "user_sid", return_value="S-1-5-21-1-1001"), \
+                    patch.object(host, "access_text",
+                                 return_value="O:SYD:(A;;FA;;;WD)") as read:
+                if windows:
+                    with self.assertRaisesRegex(ValueError, "this CLI was not started"):
+                        host.startable_codex(environ)
+                else:
+                    self.assertEqual(host.startable_codex(environ), str(stub))
+                    read.assert_not_called()
+                with self.assertRaisesRegex(ValueError, "^codex CLI is not installed"):
+                    host.startable_codex(missing)
 
     def test_require_codex_names_a_missing_cli(self):
         stub = executable(self.temp / "stub/codex")
@@ -221,7 +241,8 @@ class CodexExecutable(Sandbox):
             self.assertEqual(host.codex_executable(), str(stub))
             self.assertEqual(host.codex_argv0(), str(stub))
             self.assertEqual(host.require_codex(), str(stub))
-        with patch.dict(os.environ, {"FLEET_CODEX_BIN": str(self.temp / "absent")}):
+        with patch.dict(os.environ, {"FLEET_CODEX_BIN": str(self.temp / "absent")}), \
+                patch.object(host, "is_windows", return_value=False):
             self.assertIsNone(host.codex_executable())
             self.assertEqual(host.codex_argv0(), "codex")
             with self.assertRaisesRegex(ValueError, "^codex CLI is not installed"):
@@ -884,37 +905,97 @@ class AccessLists(Sandbox):
 
 
 class CommandLine(Sandbox):
-    def run_main(self, argv, **environ):
-        out = io.StringIO()
-        with patch.dict(os.environ, environ), contextlib.redirect_stdout(out):
+    def run_main(self, argv, windows=False, access=SOUND, **environ):
+        """(exit status, stdout, stderr) of the command line, on a host whose
+        access lists all read <access> when it is pinned to Windows."""
+        out, errors = io.StringIO(), io.StringIO()
+        with patch.dict(os.environ, environ), \
+                patch.object(host, "is_windows", return_value=windows), \
+                patch.object(host, "user_sid", return_value=USER), \
+                patch.object(host, "access_text", return_value=access), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(errors):
             status = host.main(argv)
-        return status, out.getvalue()
+        return status, out.getvalue(), errors.getvalue()
 
     def test_executable_prints_the_cli_or_exits_one(self):
         stub = executable(self.temp / "stub/codex")
         self.assertEqual(self.run_main(["--executable"], FLEET_CODEX_BIN=str(stub)),
-                         (0, str(stub) + "\n"))
-        self.assertEqual(self.run_main([], FLEET_CODEX_BIN=str(stub)), (0, str(stub) + "\n"))
+                         (0, str(stub) + "\n", ""))
+        self.assertEqual(self.run_main([], FLEET_CODEX_BIN=str(stub)),
+                         (0, str(stub) + "\n", ""))
         self.assertEqual(self.run_main(["--executable"],
-                                       FLEET_CODEX_BIN=str(self.temp / "absent")), (1, ""))
+                                       FLEET_CODEX_BIN=str(self.temp / "absent")), (1, "", ""))
+
+    def test_executable_on_windows_prints_only_a_cli_nobody_else_can_change(self):
+        stub = executable(self.temp / "stub/codex.exe")
+        for argv in (["--executable"], []):
+            with self.subTest(argv=argv):
+                self.assertEqual(
+                    self.run_main(argv, windows=True, FLEET_CODEX_BIN=str(stub)),
+                    (0, str(stub) + "\n", ""))
+                # A shell caller runs what is printed: a refused CLI prints no path.
+                status, printed, errors = self.run_main(
+                    argv, windows=True, access=SOUND + f"(A;;0x1301bf;;;{SANDBOX})",
+                    FLEET_CODEX_BIN=str(stub))
+                self.assertEqual((status, printed), (2, ""))
+                self.assertRegex(errors, rf"^fleet_codex_host: the Codex CLI .* can change "
+                                         rf".* \({SANDBOX}\); this CLI was not started\n$")
+                self.assertEqual(
+                    self.run_main(argv, windows=True,
+                                  FLEET_CODEX_BIN=str(self.temp / "absent")), (1, "", ""))
+
+    def test_an_access_list_that_cannot_be_read_prints_no_cli(self):
+        stub = executable(self.temp / "stub/codex.exe")
+        with patch.dict(os.environ, {"FLEET_CODEX_BIN": str(stub)}), \
+                patch.object(host, "is_windows", return_value=True), \
+                patch.object(host, "user_sid", return_value=USER), \
+                patch.object(host, "access_text", side_effect=PermissionError("denied")), \
+                contextlib.redirect_stdout(io.StringIO()) as out, \
+                contextlib.redirect_stderr(io.StringIO()) as errors:
+            self.assertEqual(host.main(["--executable"]), 2)
+        self.assertEqual(out.getvalue(), "")
+        self.assertIn("denied", errors.getvalue())
+
+    def test_present_answers_without_printing_a_path(self):
+        stub = executable(self.temp / "stub/codex.exe")
+        # Installed is not startable: a CLI the host refuses is still present.
+        for windows, access in ((False, SOUND), (True, SOUND),
+                                (True, SOUND + f"(A;;0x1301bf;;;{SANDBOX})")):
+            with self.subTest(windows=windows, access=access):
+                self.assertEqual(self.run_main(["--present"], windows=windows, access=access,
+                                               FLEET_CODEX_BIN=str(stub)), (0, "", ""))
+                self.assertEqual(
+                    self.run_main(["--present"], windows=windows, access=access,
+                                  FLEET_CODEX_BIN=str(self.temp / "absent")), (1, "", ""))
 
     def test_the_script_exit_status_is_what_a_shell_caller_reads(self):
         stub = executable(self.temp / "stub/codex")
         script = Path(host.__file__)
-        for override, status, printed in ((stub, 0, [str(stub)]),
-                                          (self.temp / "absent", 1, [])):
-            with self.subTest(status=status):
-                done = subprocess.run(
-                    [sys.executable, str(script), "--executable"], capture_output=True,
-                    text=True, timeout=60, env=dict(os.environ, FLEET_CODEX_BIN=str(override)))
-                self.assertEqual(done.returncode, status, done.stderr)
-                self.assertEqual(done.stdout.splitlines(), printed)
+
+        def answered(flag, override):
+            done = subprocess.run(
+                [sys.executable, str(script), flag], capture_output=True, text=True,
+                timeout=60, env=dict(os.environ, FLEET_CODEX_BIN=str(override)))
+            return done.returncode, done.stdout.splitlines(), done.stderr
+
+        self.assertEqual(answered("--present", stub), (0, [], ""))
+        self.assertEqual(answered("--present", self.temp / "absent"), (1, [], ""))
+        self.assertEqual(answered("--executable", self.temp / "absent"), (1, [], ""))
+        status, printed, errors = answered("--executable", stub)
+        if os.name == "nt" and status == 2:
+            # This host's own access lists decide: a temporary folder another
+            # account can change is refused, and nothing is printed to run.
+            self.assertEqual(printed, [])
+            self.assertIn("this CLI was not started", errors)
+        else:
+            self.assertEqual((status, printed, errors), (0, [str(stub)], ""))
 
     def test_write_shims_covers_the_checkout_tools(self):
         good = fake_bash(self.temp / "msys/usr/bin")
         directory = self.temp / "shims"
-        status, printed = self.run_main(["--write-shims", str(directory)], PATH=str(good),
-                                        SystemRoot=str(self.temp / "Windows"))
+        status, printed, _errors = self.run_main(
+            ["--write-shims", str(directory)], PATH=str(good),
+            SystemRoot=str(self.temp / "Windows"))
         self.assertEqual((status, printed), (0, str(directory) + "\n"))
         self.assertEqual(sorted(path.stem for path in directory.glob("*.ps1")),
                          sorted(host.fleet_tools()))

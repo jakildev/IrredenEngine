@@ -2815,10 +2815,12 @@ else:
 PY
 }
 
-# A Codex CLI the adapter can start, as fleet_codex_host.py resolves it.
+# Whether a Codex CLI is installed, as fleet_codex_host.py finds it.
 # `command -v codex` accepts an npm shim, which native-Windows Python cannot
 # launch by name, and misses the desktop app's copy, which is on no PATH. The
 # answer is re-read after the interval, so an install shows without a restart.
+# Nothing here starts the CLI, so no path is asked for: the adapter judges the
+# one it starts, and a refusal there is a provider cooldown with its reason.
 CODEX_CLI_RECHECK_SECONDS=300
 CODEX_CLI_CHECKED_AT=0
 CODEX_CLI_STATUS=1
@@ -2827,7 +2829,7 @@ codex_cli_present() {
     now=$(date +%s)
     if (( now - CODEX_CLI_CHECKED_AT >= CODEX_CLI_RECHECK_SECONDS )); then
         CODEX_CLI_CHECKED_AT=$now
-        if python3 "$FLEET_LIB_DIR/fleet_codex_host.py" --executable >/dev/null 2>&1; then
+        if python3 "$FLEET_LIB_DIR/fleet_codex_host.py" --present >/dev/null 2>&1; then
             CODEX_CLI_STATUS=0
         else
             CODEX_CLI_STATUS=1

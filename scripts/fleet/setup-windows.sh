@@ -92,11 +92,25 @@ done
 # Codex is optional: a host without it runs Claude alone. The adapter's own
 # lookup answers, because the desktop app installs the CLI off PATH. It is
 # read from beside this script: the fleet clone may not exist yet.
+#
+# The version query starts the CLI as this user, so it runs only the path
+# `--executable` printed with status 0: a CLI no other Windows account can
+# change. Status 2 is an installed CLI the lookup refused, and starts nothing.
 codex_lookup="$SETUP_DIR/fleet_codex_host.py"
-if [[ -f "$codex_lookup" ]] \
-    && codex_bin="$("$FLEET_SETUP_PYTHON" "$codex_lookup" --executable 2>/dev/null)"; then
+codex_bin="" codex_status=1
+if [[ -f "$codex_lookup" ]]; then
+    codex_bin="$("$FLEET_SETUP_PYTHON" "$codex_lookup" --executable 2>/dev/null)" \
+        && codex_status=0 || codex_status=$?
+    codex_bin="${codex_bin%$'\r'}"
+fi
+if [[ "$codex_status" == 0 && -n "$codex_bin" ]]; then
     codex_version="$("$codex_bin" --version 2>/dev/null | head -n 1 | tr -d '\r')"
     echo "  ok: codex (${codex_version:-version unknown}, $codex_bin) — qualify it: docs/agents/CODEX-WINDOWS.md"
+elif [[ "$codex_status" == 2 ]]; then
+    codex_refusal="$("$FLEET_SETUP_PYTHON" "$codex_lookup" --executable 2>&1 >/dev/null | tr -d '\r')" || true
+    echo "  WARN: codex is installed, and this host will not start it — it dispatches Claude only" >&2
+    echo "        ${codex_refusal:-the lookup gave no reason}" >&2
+    echo "        fix the access named above, then re-run: docs/agents/CODEX-WINDOWS.md" >&2
 else
     echo "  note: codex not found — this host dispatches Claude only"
 fi

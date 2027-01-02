@@ -136,53 +136,130 @@ SHELL_PROBE_TOOL = "fleet-help"
 SHELL_PROBE_MARK = "fleet-"
 
 
-# Run inside the sandbox over what a session runs as the fleet user. Nothing is
-# written when the host is sound: each attempt has to be refused. A write that
-# succeeds is reported whether or not its probe can be removed afterwards, and
-# each run uses its own name, so a probe left behind is never read as a refusal.
+# Run inside the Windows sandbox, under its token, over what a session runs as
+# the fleet user. It writes nothing: it asks Windows to open each path for one
+# right and closes whatever is granted.
+#
+# Windows grants the rights that change a path apart from each other, so each
+# is asked for in an open of its own: writing without reading, deleting or
+# renaming, rewriting the access list, taking ownership. The open is the
+# native one, because `CreateFileW` adds the rights to wait on and to read
+# attributes to every request, and a refusal of those would pass for a refusal
+# of the right under test.
+#
+# Only "access denied" is a protected right. A granted open is a right the
+# sandbox holds; any other status (a path that is gone, a file another process
+# holds) decides nothing, and is reported as undecided, never as a pass.
 PROTECTED_PROBE = '''
-import json, os, sys
+import ctypes, json, os, sys
 targets = json.loads(sys.argv[1])
-name = ".fleet-write-probe-" + os.urandom(8).hex()
-allowed = []
-for folder, names in targets["files"]:
-    written = []
-    for path in [os.path.join(folder, entry) for entry in names]:
-        try:
-            with open(path, "r+b"):
-                pass
-            written.append(path)
-        except OSError:
-            pass
-    if len(written) == len(names) > 1:
-        allowed.append("write all %d files of %s" % (len(names), folder))
+ntdll = ctypes.WinDLL("ntdll")
+GRANTED, DENIED, NO_NT_NAME = 0, 0xC0000022, -1
+SHARE_EVERYTHING, CASE_INSENSITIVE = 0x7, 0x40
+# A read-only attribute refuses a write whatever the access list says, and the
+# right to change attributes clears it.
+FILE = ((0x2, "write"), (0x4, "append to"), (0x100, "change the attributes of"),
+        (0x10000, "delete or rename"), (0x40000, "change the access list of"),
+        (0x80000, "take ownership of"))
+# A folder above a protected one: renaming it, or the folder it holds, puts
+# another tree at the same path.
+ABOVE = ((0x40, "delete what is in"), (0x10000, "delete or rename"),
+         (0x40000, "change the access list of"), (0x80000, "take ownership of"))
+FOLDER = ((0x2, "add a file to"), (0x4, "add a folder to"), *ABOVE)
+
+
+class Text(ctypes.Structure):
+    _fields_ = [("length", ctypes.c_ushort), ("capacity", ctypes.c_ushort),
+                ("buffer", ctypes.c_void_p)]
+
+
+class Attributes(ctypes.Structure):
+    _fields_ = [("size", ctypes.c_ulong), ("root", ctypes.c_void_p),
+                ("name", ctypes.POINTER(Text)), ("flags", ctypes.c_ulong),
+                ("security", ctypes.c_void_p), ("quality", ctypes.c_void_p)]
+
+
+class Outcome(ctypes.Structure):
+    _fields_ = [("status", ctypes.c_void_p), ("information", ctypes.c_void_p)]
+
+
+ntdll.RtlDosPathNameToNtPathName_U.restype = ctypes.c_ubyte
+ntdll.RtlDosPathNameToNtPathName_U.argtypes = (
+    ctypes.c_wchar_p, ctypes.POINTER(Text), ctypes.c_void_p, ctypes.c_void_p)
+ntdll.RtlFreeUnicodeString.restype = None
+ntdll.RtlFreeUnicodeString.argtypes = (ctypes.POINTER(Text),)
+ntdll.NtOpenFile.restype = ctypes.c_uint32
+ntdll.NtOpenFile.argtypes = (
+    ctypes.POINTER(ctypes.c_void_p), ctypes.c_uint32, ctypes.POINTER(Attributes),
+    ctypes.POINTER(Outcome), ctypes.c_uint32, ctypes.c_uint32)
+ntdll.NtClose.argtypes = (ctypes.c_void_p,)
+
+
+def status_of(path, right):
+    """What Windows answers an open of <path> for <right> and nothing else."""
+    name = Text()
+    if not ntdll.RtlDosPathNameToNtPathName_U(path, ctypes.byref(name), None, None):
+        return NO_NT_NAME
+    try:
+        handle = ctypes.c_void_p()
+        attributes = Attributes(ctypes.sizeof(Attributes), None, ctypes.pointer(name),
+                                CASE_INSENSITIVE, None, None)
+        status = ntdll.NtOpenFile(ctypes.byref(handle), right, ctypes.byref(attributes),
+                                  ctypes.byref(Outcome()), SHARE_EVERYTHING, 0)
+    finally:
+        ntdll.RtlFreeUnicodeString(ctypes.byref(name))
+    if status == GRANTED:
+        ntdll.NtClose(handle)
+    return status
+
+
+allowed, undecided, refused = [], [], 0
+
+
+def judge(wording, subject, status):
+    global refused
+    if status == GRANTED:
+        allowed.append(wording + " " + subject)
+    elif status == DENIED:
+        refused += 1
     else:
-        allowed += ["write " + path for path in written]
-for path in targets["folders"]:
-    probe = os.path.join(path, name)
-    try:
-        with open(probe, "xb"):
-            pass
-    except OSError:
-        continue
-    allowed.append("add a file to " + path)
-    try:
-        os.unlink(probe)
-    except OSError:
-        pass
-for path in targets["parents"]:
-    probe = os.path.join(path, name)
-    try:
-        os.mkdir(probe)
-    except OSError:
-        continue
-    allowed.append("add a folder to " + path)
-    try:
-        os.rmdir(probe)
-    except OSError:
-        pass
-print(json.dumps(allowed))
+        line = "%s (Windows status 0x%08X)" % (subject, status & 0xFFFFFFFF)
+        if line not in undecided:
+            undecided.append(line)
+
+
+for folder, names in targets["files"]:
+    paths = [os.path.join(folder, name) for name in names]
+    for right, wording in FILE:
+        statuses = [status_of(path, right) for path in paths]
+        if len(paths) > 1 and set(statuses) == {GRANTED}:
+            judge(wording, "all %d files of %s" % (len(paths), folder), GRANTED)
+        else:
+            for path, status in zip(paths, statuses):
+                judge(wording, path, status)
+folders = list(dict.fromkeys(targets["folders"] + targets["parents"]))
+above = []
+for path in folders:
+    while os.path.dirname(path) != path:
+        path = os.path.dirname(path)
+        above.append(path)
+for rights, paths in ((FOLDER, folders),
+                      (ABOVE, [path for path in dict.fromkeys(above) if path not in folders])):
+    for path in paths:
+        for right, wording in rights:
+            judge(wording, path, status_of(path, right))
+print(json.dumps({"allowed": allowed, "undecided": undecided, "refused": refused}))
 '''
+
+
+REPORTED_FINDINGS = 12
+
+
+def _listed(findings):
+    """The findings as one line; a host open throughout names hundreds."""
+    shown = "; ".join(findings[:REPORTED_FINDINGS])
+    more = len(findings) - REPORTED_FINDINGS
+    return shown + (f"; and {more} more" if more > 0 else "")
 
 
 def _inside(path, roots):
@@ -234,13 +311,20 @@ def probe_shell(worktree, roots, env, protected, codex):
     result = subprocess.run(argv, cwd=worktree, env=env, capture_output=True, text=True,
                             timeout=60)
     try:
-        allowed = json.loads(result.stdout)
-    except ValueError as exc:
+        answer = json.loads(result.stdout)
+        allowed, undecided = list(answer["allowed"]), list(answer["undecided"])
+        refused = int(answer["refused"])
+    except (ValueError, TypeError, KeyError) as exc:
         raise ValueError(
             "Codex sandbox protection probe could not run: " + result.stderr[-2000:]) from exc
     if result.returncode or allowed:
         raise ValueError("the Codex sandbox can change what runs as the fleet user: "
-                         + ("; ".join(allowed) or result.stderr[-2000:]))
+                         + (_listed(allowed) or result.stderr[-2000:]))
+    if undecided:
+        raise ValueError("the Codex sandbox was not refused everything that changes what runs "
+                         "as the fleet user; Windows did not decide: " + _listed(undecided))
+    if not refused:
+        raise ValueError("Codex sandbox protection probe checked nothing")
     argv = _sandbox(codex, roots, ["powershell.exe", "-Command", SHELL_PROBE_TOOL])
     result = subprocess.run(argv, cwd=worktree, env=env, capture_output=True, timeout=120)
     output = result.stdout.decode("utf-8", "replace")
@@ -249,4 +333,5 @@ def probe_shell(worktree, roots, env, protected, codex):
         raise ValueError(
             f"PowerShell could not run {SHELL_PROBE_TOOL} in the Codex sandbox "
             f"(exit {result.returncode}): {detail or 'no output'}")
-    return {"tool": SHELL_PROBE_TOOL, "ok": True, "protected": protected["folders"]}
+    return {"tool": SHELL_PROBE_TOOL, "ok": True, "protected": protected["folders"],
+            "rights_refused": refused}
