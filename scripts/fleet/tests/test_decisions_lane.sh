@@ -440,7 +440,7 @@ assert_absent "$out" "auto-merge lane" "a repo outside the opt-in carries no lan
 rm -f "$LANE_CONF"
 
 cat > "$TMP/fleet-home/feedback/.fix-log.jsonl" <<'EOF'
-{"id":"fix-901","source_pass":"pass-a","outcome":"propose","proposal":"owner must choose a rule","tracking_issue":null}
+{"id":"fix-901","source_pass":"pass-a","outcome":"propose","status":"proposed","proposal":"owner must choose a rule","tracking_issue":null}
 {"id":"fix-902","source_pass":"pass-a","outcome":"carried","proposal":"over-cap defect","tracking_issue":null}
 {"id":"fix-903","source_pass":"pass-a","outcome":"file","proposal":"filed defect","tracking_issue":"https://example.test/issues/903"}
 {"id":"fix-904","source_pass":"pass-b","outcome":"file","proposal":"same issue","tracking_issue":"https://example.test/issues/903"}
