@@ -1,0 +1,1609 @@
+{
+  "arm": "loaded",
+  "host": {
+    "model": "Mac16,6",
+    "logical_cpus": 14,
+    "os": "macOS-27.2.1-arm64-arm-64bit-Mach-O"
+  },
+  "build_type": "Debug",
+  "commit": "ec270a6797fd82ff9414f2751534b5a9647b0a6c",
+  "modified_files": [],
+  "binary_sha256": {
+    "IrredenEngineTest": "37773f86164bcda5b1d0139f13a892d38b1cf0d7dc0b313436ae1b26b622ec8c",
+    "IrredenMathBench": "b5aa95424d7ffc1b6904fb7a41437d540493ffbaf85588bdf6f6cbcd2439cad1",
+    "ir_ref_bench": "9fcb1132d552e256663cf77243c7aee5b49598259147ae41fac7b087f1ecc214"
+  },
+  "busy_processes": 14,
+  "load_average_before": [
+    18.89,
+    17.26,
+    14.74
+  ],
+  "load_average_after": [
+    71.64,
+    34.06,
+    21.35
+  ],
+  "runs": [
+    {
+      "subject": "ir_ref_bench",
+      "index": 1,
+      "argv": [
+        "ir_ref_bench"
+      ],
+      "instructions": 746233162,
+      "cycles": 256982205,
+      "wall_seconds": 0.139118,
+      "exit_code": 0,
+      "quiet": "unknown",
+      "launched_utc": "2027-01-01T18:09:10.215634Z",
+      "finished_utc": "2027-01-01T18:09:10.355115Z"
+    },
+    {
+      "subject": "ir_ref_bench 101000",
+      "index": 1,
+      "argv": [
+        "ir_ref_bench",
+        "101000"
+      ],
+      "instructions": 753889707,
+      "cycles": 261671938,
+      "wall_seconds": 0.096474,
+      "exit_code": 0,
+      "quiet": "unknown",
+      "launched_utc": "2027-01-01T18:09:10.355454Z",
+      "finished_utc": "2027-01-01T18:09:10.451941Z"
+    },
+    {
+      "subject": "IREntityTest",
+      "index": 1,
+      "argv": [
+        "IrredenEngineTest",
+        "--gtest_filter=IREntityTest.*"
+      ],
+      "instructions": 2918738741,
+      "cycles": 769329889,
+      "wall_seconds": 0.517121,
+      "exit_code": 0,
+      "quiet": "unknown",
+      "launched_utc": "2027-01-01T18:09:10.452154Z",
+      "finished_utc": "2027-01-01T18:09:10.969290Z"
+    },
+    {
+      "subject": "StaticWorld",
+      "index": 1,
+      "argv": [
+        "IrredenEngineTest",
+        "--gtest_filter=StaticWorld.*"
+      ],
+      "instructions": 3750696272,
+      "cycles": 1045153757,
+      "wall_seconds": 0.821357,
+      "exit_code": 0,
+      "quiet": "unknown",
+      "launched_utc": "2027-01-01T18:09:10.969542Z",
+      "finished_utc": "2027-01-01T18:09:11.790921Z"
+    },
+    {
+      "subject": "IrredenMathBench",
+      "index": 1,
+      "argv": [
+        "IrredenMathBench",
+        "trixel origin offsets",
+        "--benchmark-samples",
+        "10",
+        "--benchmark-warmup-time",
+        "0",
+        "--benchmark-no-analysis"
+      ],
+      "instructions": 15748727024,
+      "cycles": 5119833775,
+      "wall_seconds": 3.409012,
+      "exit_code": 0,
+      "quiet": "unknown",
+      "launched_utc": "2027-01-01T18:09:11.791411Z",
+      "finished_utc": "2027-01-01T18:09:15.200463Z"
+    },
+    {
+      "subject": "ir_ref_bench",
+      "index": 2,
+      "argv": [
+        "ir_ref_bench"
+      ],
+      "instructions": 746360873,
+      "cycles": 251207750,
+      "wall_seconds": 0.087561,
+      "exit_code": 0,
+      "quiet": "unknown",
+      "launched_utc": "2027-01-01T18:09:15.200999Z",
+      "finished_utc": "2027-01-01T18:09:15.288585Z"
+    },
+    {
+      "subject": "ir_ref_bench 101000",
+      "index": 2,
+      "argv": [
+        "ir_ref_bench",
+        "101000"
+      ],
+      "instructions": 753382546,
+      "cycles": 257383246,
+      "wall_seconds": 0.082189,
+      "exit_code": 0,
+      "quiet": "unknown",
+      "launched_utc": "2027-01-01T18:09:15.288927Z",
+      "finished_utc": "2027-01-01T18:09:15.371137Z"
+    },
+    {
+      "subject": "IREntityTest",
+      "index": 2,
+      "argv": [
+        "IrredenEngineTest",
+        "--gtest_filter=IREntityTest.*"
+      ],
+      "instructions": 2835224841,
+      "cycles": 691800834,
+      "wall_seconds": 0.43075,
+      "exit_code": 0,
+      "quiet": "unknown",
+      "launched_utc": "2027-01-01T18:09:15.371550Z",
+      "finished_utc": "2027-01-01T18:09:15.802342Z"
+    },
+    {
+      "subject": "StaticWorld",
+      "index": 2,
+      "argv": [
+        "IrredenEngineTest",
+        "--gtest_filter=StaticWorld.*"
+      ],
+      "instructions": 3748640260,
+      "cycles": 1046104910,
+      "wall_seconds": 0.876312,
+      "exit_code": 0,
+      "quiet": "unknown",
+      "launched_utc": "2027-01-01T18:09:15.803479Z",
+      "finished_utc": "2027-01-01T18:09:16.679817Z"
+    },
+    {
+      "subject": "IrredenMathBench",
+      "index": 2,
+      "argv": [
+        "IrredenMathBench",
+        "trixel origin offsets",
+        "--benchmark-samples",
+        "10",
+        "--benchmark-warmup-time",
+        "0",
+        "--benchmark-no-analysis"
+      ],
+      "instructions": 8481797585,
+      "cycles": 2798837865,
+      "wall_seconds": 1.946036,
+      "exit_code": 0,
+      "quiet": "unknown",
+      "launched_utc": "2027-01-01T18:09:16.680355Z",
+      "finished_utc": "2027-01-01T18:09:18.626418Z"
+    },
+    {
+      "subject": "ir_ref_bench",
+      "index": 3,
+      "argv": [
+        "ir_ref_bench"
+      ],
+      "instructions": 746326631,
+      "cycles": 253379859,
+      "wall_seconds": 0.084844,
+      "exit_code": 0,
+      "quiet": "unknown",
+      "launched_utc": "2027-01-01T18:09:18.626640Z",
+      "finished_utc": "2027-01-01T18:09:18.711506Z"
+    },
+    {
+      "subject": "ir_ref_bench 101000",
+      "index": 3,
+      "argv": [
+        "ir_ref_bench",
+        "101000"
+      ],
+      "instructions": 753157155,
+      "cycles": 253547076,
+      "wall_seconds": 0.082292,
+      "exit_code": 0,
+      "quiet": "unknown",
+      "launched_utc": "2027-01-01T18:09:18.711853Z",
+      "finished_utc": "2027-01-01T18:09:18.794169Z"
+    },
+    {
+      "subject": "IREntityTest",
+      "index": 3,
+      "argv": [
+        "IrredenEngineTest",
+        "--gtest_filter=IREntityTest.*"
+      ],
+      "instructions": 2843963168,
+      "cycles": 714799929,
+      "wall_seconds": 0.364688,
+      "exit_code": 0,
+      "quiet": "unknown",
+      "launched_utc": "2027-01-01T18:09:18.794476Z",
+      "finished_utc": "2027-01-01T18:09:19.159188Z"
+    },
+    {
+      "subject": "StaticWorld",
+      "index": 3,
+      "argv": [
+        "IrredenEngineTest",
+        "--gtest_filter=StaticWorld.*"
+      ],
+      "instructions": 3748866044,
+      "cycles": 1110132989,
+      "wall_seconds": 0.737474,
+      "exit_code": 0,
+      "quiet": "unknown",
+      "launched_utc": "2027-01-01T18:09:19.159579Z",
+      "finished_utc": "2027-01-01T18:09:19.897112Z"
+    },
+    {
+      "subject": "IrredenMathBench",
+      "index": 3,
+      "argv": [
+        "IrredenMathBench",
+        "trixel origin offsets",
+        "--benchmark-samples",
+        "10",
+        "--benchmark-warmup-time",
+        "0",
+        "--benchmark-no-analysis"
+      ],
+      "instructions": 8625687466,
+      "cycles": 2837081580,
+      "wall_seconds": 2.011753,
+      "exit_code": 0,
+      "quiet": "unknown",
+      "launched_utc": "2027-01-01T18:09:19.897856Z",
+      "finished_utc": "2027-01-01T18:09:21.909636Z"
+    },
+    {
+      "subject": "ir_ref_bench",
+      "index": 4,
+      "argv": [
+        "ir_ref_bench"
+      ],
+      "instructions": 747254555,
+      "cycles": 267290659,
+      "wall_seconds": 0.0966,
+      "exit_code": 0,
+      "quiet": "unknown",
+      "launched_utc": "2027-01-01T18:09:21.909970Z",
+      "finished_utc": "2027-01-01T18:09:22.006586Z"
+    },
+    {
+      "subject": "ir_ref_bench 101000",
+      "index": 4,
+      "argv": [
+        "ir_ref_bench",
+        "101000"
+      ],
+      "instructions": 754570901,
+      "cycles": 273370160,
+      "wall_seconds": 0.103863,
+      "exit_code": 0,
+      "quiet": "unknown",
+      "launched_utc": "2027-01-01T18:09:22.006772Z",
+      "finished_utc": "2027-01-01T18:09:22.110650Z"
+    },
+    {
+      "subject": "IREntityTest",
+      "index": 4,
+      "argv": [
+        "IrredenEngineTest",
+        "--gtest_filter=IREntityTest.*"
+      ],
+      "instructions": 2842672556,
+      "cycles": 733794564,
+      "wall_seconds": 0.487482,
+      "exit_code": 0,
+      "quiet": "unknown",
+      "launched_utc": "2027-01-01T18:09:22.110807Z",
+      "finished_utc": "2027-01-01T18:09:22.598324Z"
+    },
+    {
+      "subject": "StaticWorld",
+      "index": 4,
+      "argv": [
+        "IrredenEngineTest",
+        "--gtest_filter=StaticWorld.*"
+      ],
+      "instructions": 3748619061,
+      "cycles": 1073633950,
+      "wall_seconds": 0.86557,
+      "exit_code": 0,
+      "quiet": "unknown",
+      "launched_utc": "2027-01-01T18:09:22.598679Z",
+      "finished_utc": "2027-01-01T18:09:23.464281Z"
+    },
+    {
+      "subject": "IrredenMathBench",
+      "index": 4,
+      "argv": [
+        "IrredenMathBench",
+        "trixel origin offsets",
+        "--benchmark-samples",
+        "10",
+        "--benchmark-warmup-time",
+        "0",
+        "--benchmark-no-analysis"
+      ],
+      "instructions": 8433661734,
+      "cycles": 2750887466,
+      "wall_seconds": 2.045226,
+      "exit_code": 0,
+      "quiet": "unknown",
+      "launched_utc": "2027-01-01T18:09:23.465719Z",
+      "finished_utc": "2027-01-01T18:09:25.511010Z"
+    },
+    {
+      "subject": "ir_ref_bench",
+      "index": 5,
+      "argv": [
+        "ir_ref_bench"
+      ],
+      "instructions": 746604174,
+      "cycles": 255258458,
+      "wall_seconds": 0.084912,
+      "exit_code": 0,
+      "quiet": "unknown",
+      "launched_utc": "2027-01-01T18:09:25.511198Z",
+      "finished_utc": "2027-01-01T18:09:25.596126Z"
+    },
+    {
+      "subject": "ir_ref_bench 101000",
+      "index": 5,
+      "argv": [
+        "ir_ref_bench",
+        "101000"
+      ],
+      "instructions": 754759658,
+      "cycles": 260108629,
+      "wall_seconds": 0.093616,
+      "exit_code": 0,
+      "quiet": "unknown",
+      "launched_utc": "2027-01-01T18:09:25.596427Z",
+      "finished_utc": "2027-01-01T18:09:25.690065Z"
+    },
+    {
+      "subject": "IREntityTest",
+      "index": 5,
+      "argv": [
+        "IrredenEngineTest",
+        "--gtest_filter=IREntityTest.*"
+      ],
+      "instructions": 2842572296,
+      "cycles": 731036739,
+      "wall_seconds": 0.594446,
+      "exit_code": 0,
+      "quiet": "unknown",
+      "launched_utc": "2027-01-01T18:09:25.690356Z",
+      "finished_utc": "2027-01-01T18:09:26.284827Z"
+    },
+    {
+      "subject": "StaticWorld",
+      "index": 5,
+      "argv": [
+        "IrredenEngineTest",
+        "--gtest_filter=StaticWorld.*"
+      ],
+      "instructions": 3747471516,
+      "cycles": 1093407929,
+      "wall_seconds": 1.160112,
+      "exit_code": 0,
+      "quiet": "unknown",
+      "launched_utc": "2027-01-01T18:09:26.285032Z",
+      "finished_utc": "2027-01-01T18:09:27.445168Z"
+    },
+    {
+      "subject": "IrredenMathBench",
+      "index": 5,
+      "argv": [
+        "IrredenMathBench",
+        "trixel origin offsets",
+        "--benchmark-samples",
+        "10",
+        "--benchmark-warmup-time",
+        "0",
+        "--benchmark-no-analysis"
+      ],
+      "instructions": 8632551288,
+      "cycles": 2816682269,
+      "wall_seconds": 2.188531,
+      "exit_code": 0,
+      "quiet": "unknown",
+      "launched_utc": "2027-01-01T18:09:27.452592Z",
+      "finished_utc": "2027-01-01T18:09:29.641188Z"
+    },
+    {
+      "subject": "ir_ref_bench",
+      "index": 6,
+      "argv": [
+        "ir_ref_bench"
+      ],
+      "instructions": 747034771,
+      "cycles": 262447878,
+      "wall_seconds": 0.11966,
+      "exit_code": 0,
+      "quiet": "unknown",
+      "launched_utc": "2027-01-01T18:09:29.641477Z",
+      "finished_utc": "2027-01-01T18:09:29.761156Z"
+    },
+    {
+      "subject": "ir_ref_bench 101000",
+      "index": 6,
+      "argv": [
+        "ir_ref_bench",
+        "101000"
+      ],
+      "instructions": 753325162,
+      "cycles": 255833362,
+      "wall_seconds": 0.091409,
+      "exit_code": 0,
+      "quiet": "unknown",
+      "launched_utc": "2027-01-01T18:09:29.761491Z",
+      "finished_utc": "2027-01-01T18:09:29.852928Z"
+    },
+    {
+      "subject": "IREntityTest",
+      "index": 6,
+      "argv": [
+        "IrredenEngineTest",
+        "--gtest_filter=IREntityTest.*"
+      ],
+      "instructions": 2834734846,
+      "cycles": 740978706,
+      "wall_seconds": 0.412295,
+      "exit_code": 0,
+      "quiet": "unknown",
+      "launched_utc": "2027-01-01T18:09:29.853279Z",
+      "finished_utc": "2027-01-01T18:09:30.265600Z"
+    },
+    {
+      "subject": "StaticWorld",
+      "index": 6,
+      "argv": [
+        "IrredenEngineTest",
+        "--gtest_filter=StaticWorld.*"
+      ],
+      "instructions": 3741398123,
+      "cycles": 1055264156,
+      "wall_seconds": 0.765129,
+      "exit_code": 0,
+      "quiet": "unknown",
+      "launched_utc": "2027-01-01T18:09:30.266091Z",
+      "finished_utc": "2027-01-01T18:09:31.031249Z"
+    },
+    {
+      "subject": "IrredenMathBench",
+      "index": 6,
+      "argv": [
+        "IrredenMathBench",
+        "trixel origin offsets",
+        "--benchmark-samples",
+        "10",
+        "--benchmark-warmup-time",
+        "0",
+        "--benchmark-no-analysis"
+      ],
+      "instructions": 8368100419,
+      "cycles": 2737588304,
+      "wall_seconds": 1.871844,
+      "exit_code": 0,
+      "quiet": "unknown",
+      "launched_utc": "2027-01-01T18:09:31.031753Z",
+      "finished_utc": "2027-01-01T18:09:32.903627Z"
+    },
+    {
+      "subject": "ir_ref_bench",
+      "index": 7,
+      "argv": [
+        "ir_ref_bench"
+      ],
+      "instructions": 746408829,
+      "cycles": 261195241,
+      "wall_seconds": 0.095357,
+      "exit_code": 0,
+      "quiet": "unknown",
+      "launched_utc": "2027-01-01T18:09:32.903974Z",
+      "finished_utc": "2027-01-01T18:09:32.999352Z"
+    },
+    {
+      "subject": "ir_ref_bench 101000",
+      "index": 7,
+      "argv": [
+        "ir_ref_bench",
+        "101000"
+      ],
+      "instructions": 752894705,
+      "cycles": 255605442,
+      "wall_seconds": 0.084561,
+      "exit_code": 0,
+      "quiet": "unknown",
+      "launched_utc": "2027-01-01T18:09:32.999568Z",
+      "finished_utc": "2027-01-01T18:09:33.084147Z"
+    },
+    {
+      "subject": "IREntityTest",
+      "index": 7,
+      "argv": [
+        "IrredenEngineTest",
+        "--gtest_filter=IREntityTest.*"
+      ],
+      "instructions": 2837315354,
+      "cycles": 731677068,
+      "wall_seconds": 0.517819,
+      "exit_code": 0,
+      "quiet": "unknown",
+      "launched_utc": "2027-01-01T18:09:33.084440Z",
+      "finished_utc": "2027-01-01T18:09:33.602279Z"
+    },
+    {
+      "subject": "StaticWorld",
+      "index": 7,
+      "argv": [
+        "IrredenEngineTest",
+        "--gtest_filter=StaticWorld.*"
+      ],
+      "instructions": 3741759885,
+      "cycles": 1059682797,
+      "wall_seconds": 0.727233,
+      "exit_code": 0,
+      "quiet": "unknown",
+      "launched_utc": "2027-01-01T18:09:33.602515Z",
+      "finished_utc": "2027-01-01T18:09:34.329768Z"
+    },
+    {
+      "subject": "IrredenMathBench",
+      "index": 7,
+      "argv": [
+        "IrredenMathBench",
+        "trixel origin offsets",
+        "--benchmark-samples",
+        "10",
+        "--benchmark-warmup-time",
+        "0",
+        "--benchmark-no-analysis"
+      ],
+      "instructions": 8540708528,
+      "cycles": 2770153451,
+      "wall_seconds": 2.35053,
+      "exit_code": 0,
+      "quiet": "unknown",
+      "launched_utc": "2027-01-01T18:09:34.330283Z",
+      "finished_utc": "2027-01-01T18:09:36.680842Z"
+    },
+    {
+      "subject": "ir_ref_bench",
+      "index": 8,
+      "argv": [
+        "ir_ref_bench"
+      ],
+      "instructions": 745538087,
+      "cycles": 252450571,
+      "wall_seconds": 0.084832,
+      "exit_code": 0,
+      "quiet": "unknown",
+      "launched_utc": "2027-01-01T18:09:36.681137Z",
+      "finished_utc": "2027-01-01T18:09:36.766302Z"
+    },
+    {
+      "subject": "ir_ref_bench 101000",
+      "index": 8,
+      "argv": [
+        "ir_ref_bench",
+        "101000"
+      ],
+      "instructions": 753492359,
+      "cycles": 265859625,
+      "wall_seconds": 0.103866,
+      "exit_code": 0,
+      "quiet": "unknown",
+      "launched_utc": "2027-01-01T18:09:36.766745Z",
+      "finished_utc": "2027-01-01T18:09:36.870642Z"
+    },
+    {
+      "subject": "IREntityTest",
+      "index": 8,
+      "argv": [
+        "IrredenEngineTest",
+        "--gtest_filter=IREntityTest.*"
+      ],
+      "instructions": 2834881151,
+      "cycles": 755375906,
+      "wall_seconds": 0.396166,
+      "exit_code": 0,
+      "quiet": "unknown",
+      "launched_utc": "2027-01-01T18:09:36.870976Z",
+      "finished_utc": "2027-01-01T18:09:37.267168Z"
+    },
+    {
+      "subject": "StaticWorld",
+      "index": 8,
+      "argv": [
+        "IrredenEngineTest",
+        "--gtest_filter=StaticWorld.*"
+      ],
+      "instructions": 3743660114,
+      "cycles": 1075278805,
+      "wall_seconds": 0.769107,
+      "exit_code": 0,
+      "quiet": "unknown",
+      "launched_utc": "2027-01-01T18:09:37.267487Z",
+      "finished_utc": "2027-01-01T18:09:38.036619Z"
+    },
+    {
+      "subject": "IrredenMathBench",
+      "index": 8,
+      "argv": [
+        "IrredenMathBench",
+        "trixel origin offsets",
+        "--benchmark-samples",
+        "10",
+        "--benchmark-warmup-time",
+        "0",
+        "--benchmark-no-analysis"
+      ],
+      "instructions": 8155232121,
+      "cycles": 2616084419,
+      "wall_seconds": 1.751194,
+      "exit_code": 0,
+      "quiet": "unknown",
+      "launched_utc": "2027-01-01T18:09:38.037464Z",
+      "finished_utc": "2027-01-01T18:09:39.788691Z"
+    },
+    {
+      "subject": "ir_ref_bench",
+      "index": 9,
+      "argv": [
+        "ir_ref_bench"
+      ],
+      "instructions": 748986736,
+      "cycles": 262902561,
+      "wall_seconds": 0.118829,
+      "exit_code": 0,
+      "quiet": "unknown",
+      "launched_utc": "2027-01-01T18:09:39.788838Z",
+      "finished_utc": "2027-01-01T18:09:39.907683Z"
+    },
+    {
+      "subject": "ir_ref_bench 101000",
+      "index": 9,
+      "argv": [
+        "ir_ref_bench",
+        "101000"
+      ],
+      "instructions": 753368886,
+      "cycles": 259174075,
+      "wall_seconds": 0.085783,
+      "exit_code": 0,
+      "quiet": "unknown",
+      "launched_utc": "2027-01-01T18:09:39.907977Z",
+      "finished_utc": "2027-01-01T18:09:39.993776Z"
+    },
+    {
+      "subject": "IREntityTest",
+      "index": 9,
+      "argv": [
+        "IrredenEngineTest",
+        "--gtest_filter=IREntityTest.*"
+      ],
+      "instructions": 2842249702,
+      "cycles": 687130785,
+      "wall_seconds": 0.408717,
+      "exit_code": 0,
+      "quiet": "unknown",
+      "launched_utc": "2027-01-01T18:09:39.993954Z",
+      "finished_utc": "2027-01-01T18:09:40.402686Z"
+    },
+    {
+      "subject": "StaticWorld",
+      "index": 9,
+      "argv": [
+        "IrredenEngineTest",
+        "--gtest_filter=StaticWorld.*"
+      ],
+      "instructions": 3740381731,
+      "cycles": 1022190822,
+      "wall_seconds": 0.775959,
+      "exit_code": 0,
+      "quiet": "unknown",
+      "launched_utc": "2027-01-01T18:09:40.402869Z",
+      "finished_utc": "2027-01-01T18:09:41.178844Z"
+    },
+    {
+      "subject": "IrredenMathBench",
+      "index": 9,
+      "argv": [
+        "IrredenMathBench",
+        "trixel origin offsets",
+        "--benchmark-samples",
+        "10",
+        "--benchmark-warmup-time",
+        "0",
+        "--benchmark-no-analysis"
+      ],
+      "instructions": 16215617352,
+      "cycles": 5214930553,
+      "wall_seconds": 4.339288,
+      "exit_code": 0,
+      "quiet": "unknown",
+      "launched_utc": "2027-01-01T18:09:41.179346Z",
+      "finished_utc": "2027-01-01T18:09:45.518670Z"
+    },
+    {
+      "subject": "ir_ref_bench",
+      "index": 10,
+      "argv": [
+        "ir_ref_bench"
+      ],
+      "instructions": 747641743,
+      "cycles": 271193218,
+      "wall_seconds": 0.15848,
+      "exit_code": 0,
+      "quiet": "unknown",
+      "launched_utc": "2027-01-01T18:09:45.518840Z",
+      "finished_utc": "2027-01-01T18:09:45.677340Z"
+    },
+    {
+      "subject": "ir_ref_bench 101000",
+      "index": 10,
+      "argv": [
+        "ir_ref_bench",
+        "101000"
+      ],
+      "instructions": 753072974,
+      "cycles": 254636434,
+      "wall_seconds": 0.085957,
+      "exit_code": 0,
+      "quiet": "unknown",
+      "launched_utc": "2027-01-01T18:09:45.677670Z",
+      "finished_utc": "2027-01-01T18:09:45.763648Z"
+    },
+    {
+      "subject": "IREntityTest",
+      "index": 10,
+      "argv": [
+        "IrredenEngineTest",
+        "--gtest_filter=IREntityTest.*"
+      ],
+      "instructions": 2838317591,
+      "cycles": 707956711,
+      "wall_seconds": 0.56576,
+      "exit_code": 0,
+      "quiet": "unknown",
+      "launched_utc": "2027-01-01T18:09:45.763883Z",
+      "finished_utc": "2027-01-01T18:09:46.329661Z"
+    },
+    {
+      "subject": "StaticWorld",
+      "index": 10,
+      "argv": [
+        "IrredenEngineTest",
+        "--gtest_filter=StaticWorld.*"
+      ],
+      "instructions": 3742520901,
+      "cycles": 1014136095,
+      "wall_seconds": 0.860268,
+      "exit_code": 0,
+      "quiet": "unknown",
+      "launched_utc": "2027-01-01T18:09:46.329916Z",
+      "finished_utc": "2027-01-01T18:09:47.190200Z"
+    },
+    {
+      "subject": "IrredenMathBench",
+      "index": 10,
+      "argv": [
+        "IrredenMathBench",
+        "trixel origin offsets",
+        "--benchmark-samples",
+        "10",
+        "--benchmark-warmup-time",
+        "0",
+        "--benchmark-no-analysis"
+      ],
+      "instructions": 15542730906,
+      "cycles": 4998282558,
+      "wall_seconds": 3.86039,
+      "exit_code": 0,
+      "quiet": "unknown",
+      "launched_utc": "2027-01-01T18:09:47.190743Z",
+      "finished_utc": "2027-01-01T18:09:51.051167Z"
+    },
+    {
+      "subject": "ir_ref_bench",
+      "index": 11,
+      "argv": [
+        "ir_ref_bench"
+      ],
+      "instructions": 746029336,
+      "cycles": 257689522,
+      "wall_seconds": 0.087805,
+      "exit_code": 0,
+      "quiet": "unknown",
+      "launched_utc": "2027-01-01T18:09:51.051448Z",
+      "finished_utc": "2027-01-01T18:09:51.139270Z"
+    },
+    {
+      "subject": "ir_ref_bench 101000",
+      "index": 11,
+      "argv": [
+        "ir_ref_bench",
+        "101000"
+      ],
+      "instructions": 752862392,
+      "cycles": 251945398,
+      "wall_seconds": 0.083872,
+      "exit_code": 0,
+      "quiet": "unknown",
+      "launched_utc": "2027-01-01T18:09:51.139588Z",
+      "finished_utc": "2027-01-01T18:09:51.223489Z"
+    },
+    {
+      "subject": "IREntityTest",
+      "index": 11,
+      "argv": [
+        "IrredenEngineTest",
+        "--gtest_filter=IREntityTest.*"
+      ],
+      "instructions": 2843963762,
+      "cycles": 732881393,
+      "wall_seconds": 0.490022,
+      "exit_code": 0,
+      "quiet": "unknown",
+      "launched_utc": "2027-01-01T18:09:51.223773Z",
+      "finished_utc": "2027-01-01T18:09:51.713817Z"
+    },
+    {
+      "subject": "StaticWorld",
+      "index": 11,
+      "argv": [
+        "IrredenEngineTest",
+        "--gtest_filter=StaticWorld.*"
+      ],
+      "instructions": 3767978591,
+      "cycles": 1103157577,
+      "wall_seconds": 0.858507,
+      "exit_code": 0,
+      "quiet": "unknown",
+      "launched_utc": "2027-01-01T18:09:51.714027Z",
+      "finished_utc": "2027-01-01T18:09:52.572552Z"
+    },
+    {
+      "subject": "IrredenMathBench",
+      "index": 11,
+      "argv": [
+        "IrredenMathBench",
+        "trixel origin offsets",
+        "--benchmark-samples",
+        "10",
+        "--benchmark-warmup-time",
+        "0",
+        "--benchmark-no-analysis"
+      ],
+      "instructions": 8664571049,
+      "cycles": 2904861696,
+      "wall_seconds": 2.485136,
+      "exit_code": 0,
+      "quiet": "unknown",
+      "launched_utc": "2027-01-01T18:09:52.573037Z",
+      "finished_utc": "2027-01-01T18:09:55.058214Z"
+    },
+    {
+      "subject": "ir_ref_bench",
+      "index": 12,
+      "argv": [
+        "ir_ref_bench"
+      ],
+      "instructions": 747236691,
+      "cycles": 263424244,
+      "wall_seconds": 0.119841,
+      "exit_code": 0,
+      "quiet": "unknown",
+      "launched_utc": "2027-01-01T18:09:55.058612Z",
+      "finished_utc": "2027-01-01T18:09:55.178475Z"
+    },
+    {
+      "subject": "ir_ref_bench 101000",
+      "index": 12,
+      "argv": [
+        "ir_ref_bench",
+        "101000"
+      ],
+      "instructions": 753593710,
+      "cycles": 256990753,
+      "wall_seconds": 0.087047,
+      "exit_code": 0,
+      "quiet": "unknown",
+      "launched_utc": "2027-01-01T18:09:55.178686Z",
+      "finished_utc": "2027-01-01T18:09:55.265749Z"
+    },
+    {
+      "subject": "IREntityTest",
+      "index": 12,
+      "argv": [
+        "IrredenEngineTest",
+        "--gtest_filter=IREntityTest.*"
+      ],
+      "instructions": 2840360452,
+      "cycles": 739659782,
+      "wall_seconds": 0.514588,
+      "exit_code": 0,
+      "quiet": "unknown",
+      "launched_utc": "2027-01-01T18:09:55.266035Z",
+      "finished_utc": "2027-01-01T18:09:55.780644Z"
+    },
+    {
+      "subject": "StaticWorld",
+      "index": 12,
+      "argv": [
+        "IrredenEngineTest",
+        "--gtest_filter=StaticWorld.*"
+      ],
+      "instructions": 3739384532,
+      "cycles": 949721324,
+      "wall_seconds": 0.608223,
+      "exit_code": 0,
+      "quiet": "unknown",
+      "launched_utc": "2027-01-01T18:09:55.780956Z",
+      "finished_utc": "2027-01-01T18:09:56.389199Z"
+    },
+    {
+      "subject": "IrredenMathBench",
+      "index": 12,
+      "argv": [
+        "IrredenMathBench",
+        "trixel origin offsets",
+        "--benchmark-samples",
+        "10",
+        "--benchmark-warmup-time",
+        "0",
+        "--benchmark-no-analysis"
+      ],
+      "instructions": 8420249533,
+      "cycles": 2730366970,
+      "wall_seconds": 1.539569,
+      "exit_code": 0,
+      "quiet": "unknown",
+      "launched_utc": "2027-01-01T18:09:56.389685Z",
+      "finished_utc": "2027-01-01T18:09:57.929277Z"
+    },
+    {
+      "subject": "ir_ref_bench",
+      "index": 13,
+      "argv": [
+        "ir_ref_bench"
+      ],
+      "instructions": 745913136,
+      "cycles": 255298041,
+      "wall_seconds": 0.085369,
+      "exit_code": 0,
+      "quiet": "unknown",
+      "launched_utc": "2027-01-01T18:09:57.929509Z",
+      "finished_utc": "2027-01-01T18:09:58.014902Z"
+    },
+    {
+      "subject": "ir_ref_bench 101000",
+      "index": 13,
+      "argv": [
+        "ir_ref_bench",
+        "101000"
+      ],
+      "instructions": 754065291,
+      "cycles": 256616235,
+      "wall_seconds": 0.0892,
+      "exit_code": 0,
+      "quiet": "unknown",
+      "launched_utc": "2027-01-01T18:09:58.015086Z",
+      "finished_utc": "2027-01-01T18:09:58.104305Z"
+    },
+    {
+      "subject": "IREntityTest",
+      "index": 13,
+      "argv": [
+        "IrredenEngineTest",
+        "--gtest_filter=IREntityTest.*"
+      ],
+      "instructions": 2842834068,
+      "cycles": 701665143,
+      "wall_seconds": 0.512298,
+      "exit_code": 0,
+      "quiet": "unknown",
+      "launched_utc": "2027-01-01T18:09:58.104617Z",
+      "finished_utc": "2027-01-01T18:09:58.616949Z"
+    },
+    {
+      "subject": "StaticWorld",
+      "index": 13,
+      "argv": [
+        "IrredenEngineTest",
+        "--gtest_filter=StaticWorld.*"
+      ],
+      "instructions": 3748140310,
+      "cycles": 1080022119,
+      "wall_seconds": 0.783906,
+      "exit_code": 0,
+      "quiet": "unknown",
+      "launched_utc": "2027-01-01T18:09:58.617306Z",
+      "finished_utc": "2027-01-01T18:09:59.401236Z"
+    },
+    {
+      "subject": "IrredenMathBench",
+      "index": 13,
+      "argv": [
+        "IrredenMathBench",
+        "trixel origin offsets",
+        "--benchmark-samples",
+        "10",
+        "--benchmark-warmup-time",
+        "0",
+        "--benchmark-no-analysis"
+      ],
+      "instructions": 8197846354,
+      "cycles": 2634694159,
+      "wall_seconds": 2.504375,
+      "exit_code": 0,
+      "quiet": "unknown",
+      "launched_utc": "2027-01-01T18:09:59.401719Z",
+      "finished_utc": "2027-01-01T18:10:01.906141Z"
+    },
+    {
+      "subject": "ir_ref_bench",
+      "index": 14,
+      "argv": [
+        "ir_ref_bench"
+      ],
+      "instructions": 748057522,
+      "cycles": 265585340,
+      "wall_seconds": 0.116661,
+      "exit_code": 0,
+      "quiet": "unknown",
+      "launched_utc": "2027-01-01T18:10:01.906493Z",
+      "finished_utc": "2027-01-01T18:10:02.023169Z"
+    },
+    {
+      "subject": "ir_ref_bench 101000",
+      "index": 14,
+      "argv": [
+        "ir_ref_bench",
+        "101000"
+      ],
+      "instructions": 754408119,
+      "cycles": 263489170,
+      "wall_seconds": 0.107719,
+      "exit_code": 0,
+      "quiet": "unknown",
+      "launched_utc": "2027-01-01T18:10:02.023384Z",
+      "finished_utc": "2027-01-01T18:10:02.131121Z"
+    },
+    {
+      "subject": "IREntityTest",
+      "index": 14,
+      "argv": [
+        "IrredenEngineTest",
+        "--gtest_filter=IREntityTest.*"
+      ],
+      "instructions": 2834995981,
+      "cycles": 691435131,
+      "wall_seconds": 0.408437,
+      "exit_code": 0,
+      "quiet": "unknown",
+      "launched_utc": "2027-01-01T18:10:02.131425Z",
+      "finished_utc": "2027-01-01T18:10:02.539887Z"
+    },
+    {
+      "subject": "StaticWorld",
+      "index": 14,
+      "argv": [
+        "IrredenEngineTest",
+        "--gtest_filter=StaticWorld.*"
+      ],
+      "instructions": 3740175282,
+      "cycles": 999749088,
+      "wall_seconds": 0.900667,
+      "exit_code": 0,
+      "quiet": "unknown",
+      "launched_utc": "2027-01-01T18:10:02.540284Z",
+      "finished_utc": "2027-01-01T18:10:03.440979Z"
+    },
+    {
+      "subject": "IrredenMathBench",
+      "index": 14,
+      "argv": [
+        "IrredenMathBench",
+        "trixel origin offsets",
+        "--benchmark-samples",
+        "10",
+        "--benchmark-warmup-time",
+        "0",
+        "--benchmark-no-analysis"
+      ],
+      "instructions": 8365119421,
+      "cycles": 2748521223,
+      "wall_seconds": 1.817949,
+      "exit_code": 0,
+      "quiet": "unknown",
+      "launched_utc": "2027-01-01T18:10:03.441872Z",
+      "finished_utc": "2027-01-01T18:10:05.259860Z"
+    },
+    {
+      "subject": "ir_ref_bench",
+      "index": 15,
+      "argv": [
+        "ir_ref_bench"
+      ],
+      "instructions": 745662119,
+      "cycles": 257292078,
+      "wall_seconds": 0.088814,
+      "exit_code": 0,
+      "quiet": "unknown",
+      "launched_utc": "2027-01-01T18:10:05.260052Z",
+      "finished_utc": "2027-01-01T18:10:05.348885Z"
+    },
+    {
+      "subject": "ir_ref_bench 101000",
+      "index": 15,
+      "argv": [
+        "ir_ref_bench",
+        "101000"
+      ],
+      "instructions": 753304114,
+      "cycles": 256195472,
+      "wall_seconds": 0.087046,
+      "exit_code": 0,
+      "quiet": "unknown",
+      "launched_utc": "2027-01-01T18:10:05.349277Z",
+      "finished_utc": "2027-01-01T18:10:05.436343Z"
+    },
+    {
+      "subject": "IREntityTest",
+      "index": 15,
+      "argv": [
+        "IrredenEngineTest",
+        "--gtest_filter=IREntityTest.*"
+      ],
+      "instructions": 2841209745,
+      "cycles": 711566851,
+      "wall_seconds": 0.373545,
+      "exit_code": 0,
+      "quiet": "unknown",
+      "launched_utc": "2027-01-01T18:10:05.436720Z",
+      "finished_utc": "2027-01-01T18:10:05.810292Z"
+    },
+    {
+      "subject": "StaticWorld",
+      "index": 15,
+      "argv": [
+        "IrredenEngineTest",
+        "--gtest_filter=StaticWorld.*"
+      ],
+      "instructions": 3741289615,
+      "cycles": 982832760,
+      "wall_seconds": 0.711931,
+      "exit_code": 0,
+      "quiet": "unknown",
+      "launched_utc": "2027-01-01T18:10:05.810613Z",
+      "finished_utc": "2027-01-01T18:10:06.522564Z"
+    },
+    {
+      "subject": "IrredenMathBench",
+      "index": 15,
+      "argv": [
+        "IrredenMathBench",
+        "trixel origin offsets",
+        "--benchmark-samples",
+        "10",
+        "--benchmark-warmup-time",
+        "0",
+        "--benchmark-no-analysis"
+      ],
+      "instructions": 15712818092,
+      "cycles": 5000853311,
+      "wall_seconds": 4.098049,
+      "exit_code": 0,
+      "quiet": "unknown",
+      "launched_utc": "2027-01-01T18:10:06.523084Z",
+      "finished_utc": "2027-01-01T18:10:10.621170Z"
+    },
+    {
+      "subject": "ir_ref_bench",
+      "index": 16,
+      "argv": [
+        "ir_ref_bench"
+      ],
+      "instructions": 746884937,
+      "cycles": 261425381,
+      "wall_seconds": 0.092396,
+      "exit_code": 0,
+      "quiet": "unknown",
+      "launched_utc": "2027-01-01T18:10:10.621609Z",
+      "finished_utc": "2027-01-01T18:10:10.714026Z"
+    },
+    {
+      "subject": "ir_ref_bench 101000",
+      "index": 16,
+      "argv": [
+        "ir_ref_bench",
+        "101000"
+      ],
+      "instructions": 754034570,
+      "cycles": 259356890,
+      "wall_seconds": 0.088406,
+      "exit_code": 0,
+      "quiet": "unknown",
+      "launched_utc": "2027-01-01T18:10:10.714325Z",
+      "finished_utc": "2027-01-01T18:10:10.802758Z"
+    },
+    {
+      "subject": "IREntityTest",
+      "index": 16,
+      "argv": [
+        "IrredenEngineTest",
+        "--gtest_filter=IREntityTest.*"
+      ],
+      "instructions": 2837589795,
+      "cycles": 724283952,
+      "wall_seconds": 0.424232,
+      "exit_code": 0,
+      "quiet": "unknown",
+      "launched_utc": "2027-01-01T18:10:10.803043Z",
+      "finished_utc": "2027-01-01T18:10:11.227295Z"
+    },
+    {
+      "subject": "StaticWorld",
+      "index": 16,
+      "argv": [
+        "IrredenEngineTest",
+        "--gtest_filter=StaticWorld.*"
+      ],
+      "instructions": 3740115988,
+      "cycles": 1027157629,
+      "wall_seconds": 0.736139,
+      "exit_code": 0,
+      "quiet": "unknown",
+      "launched_utc": "2027-01-01T18:10:11.227610Z",
+      "finished_utc": "2027-01-01T18:10:11.963770Z"
+    },
+    {
+      "subject": "IrredenMathBench",
+      "index": 16,
+      "argv": [
+        "IrredenMathBench",
+        "trixel origin offsets",
+        "--benchmark-samples",
+        "10",
+        "--benchmark-warmup-time",
+        "0",
+        "--benchmark-no-analysis"
+      ],
+      "instructions": 8590091461,
+      "cycles": 2790913498,
+      "wall_seconds": 1.794653,
+      "exit_code": 0,
+      "quiet": "unknown",
+      "launched_utc": "2027-01-01T18:10:11.964269Z",
+      "finished_utc": "2027-01-01T18:10:13.758947Z"
+    },
+    {
+      "subject": "ir_ref_bench",
+      "index": 17,
+      "argv": [
+        "ir_ref_bench"
+      ],
+      "instructions": 745603654,
+      "cycles": 250146656,
+      "wall_seconds": 0.086673,
+      "exit_code": 0,
+      "quiet": "unknown",
+      "launched_utc": "2027-01-01T18:10:13.759234Z",
+      "finished_utc": "2027-01-01T18:10:13.845932Z"
+    },
+    {
+      "subject": "ir_ref_bench 101000",
+      "index": 17,
+      "argv": [
+        "ir_ref_bench",
+        "101000"
+      ],
+      "instructions": 752997252,
+      "cycles": 254728351,
+      "wall_seconds": 0.097689,
+      "exit_code": 0,
+      "quiet": "unknown",
+      "launched_utc": "2027-01-01T18:10:13.846255Z",
+      "finished_utc": "2027-01-01T18:10:13.943965Z"
+    },
+    {
+      "subject": "IREntityTest",
+      "index": 17,
+      "argv": [
+        "IrredenEngineTest",
+        "--gtest_filter=IREntityTest.*"
+      ],
+      "instructions": 2840320666,
+      "cycles": 695445984,
+      "wall_seconds": 0.240474,
+      "exit_code": 0,
+      "quiet": "unknown",
+      "launched_utc": "2027-01-01T18:10:13.944132Z",
+      "finished_utc": "2027-01-01T18:10:14.184619Z"
+    },
+    {
+      "subject": "StaticWorld",
+      "index": 17,
+      "argv": [
+        "IrredenEngineTest",
+        "--gtest_filter=StaticWorld.*"
+      ],
+      "instructions": 3735047440,
+      "cycles": 1031961572,
+      "wall_seconds": 0.649243,
+      "exit_code": 0,
+      "quiet": "unknown",
+      "launched_utc": "2027-01-01T18:10:14.184807Z",
+      "finished_utc": "2027-01-01T18:10:14.834073Z"
+    },
+    {
+      "subject": "IrredenMathBench",
+      "index": 17,
+      "argv": [
+        "IrredenMathBench",
+        "trixel origin offsets",
+        "--benchmark-samples",
+        "10",
+        "--benchmark-warmup-time",
+        "0",
+        "--benchmark-no-analysis"
+      ],
+      "instructions": 8207952447,
+      "cycles": 2645567048,
+      "wall_seconds": 1.812073,
+      "exit_code": 0,
+      "quiet": "unknown",
+      "launched_utc": "2027-01-01T18:10:14.834855Z",
+      "finished_utc": "2027-01-01T18:10:16.646964Z"
+    },
+    {
+      "subject": "ir_ref_bench",
+      "index": 18,
+      "argv": [
+        "ir_ref_bench"
+      ],
+      "instructions": 746781806,
+      "cycles": 267463698,
+      "wall_seconds": 0.099005,
+      "exit_code": 0,
+      "quiet": "unknown",
+      "launched_utc": "2027-01-01T18:10:16.647292Z",
+      "finished_utc": "2027-01-01T18:10:16.746316Z"
+    },
+    {
+      "subject": "ir_ref_bench 101000",
+      "index": 18,
+      "argv": [
+        "ir_ref_bench",
+        "101000"
+      ],
+      "instructions": 755147899,
+      "cycles": 262060796,
+      "wall_seconds": 0.093589,
+      "exit_code": 0,
+      "quiet": "unknown",
+      "launched_utc": "2027-01-01T18:10:16.746553Z",
+      "finished_utc": "2027-01-01T18:10:16.840159Z"
+    },
+    {
+      "subject": "IREntityTest",
+      "index": 18,
+      "argv": [
+        "IrredenEngineTest",
+        "--gtest_filter=IREntityTest.*"
+      ],
+      "instructions": 2837763302,
+      "cycles": 704380865,
+      "wall_seconds": 0.445197,
+      "exit_code": 0,
+      "quiet": "unknown",
+      "launched_utc": "2027-01-01T18:10:16.840406Z",
+      "finished_utc": "2027-01-01T18:10:17.285622Z"
+    },
+    {
+      "subject": "StaticWorld",
+      "index": 18,
+      "argv": [
+        "IrredenEngineTest",
+        "--gtest_filter=StaticWorld.*"
+      ],
+      "instructions": 3740632447,
+      "cycles": 1054231820,
+      "wall_seconds": 0.823254,
+      "exit_code": 0,
+      "quiet": "unknown",
+      "launched_utc": "2027-01-01T18:10:17.286003Z",
+      "finished_utc": "2027-01-01T18:10:18.109301Z"
+    },
+    {
+      "subject": "IrredenMathBench",
+      "index": 18,
+      "argv": [
+        "IrredenMathBench",
+        "trixel origin offsets",
+        "--benchmark-samples",
+        "10",
+        "--benchmark-warmup-time",
+        "0",
+        "--benchmark-no-analysis"
+      ],
+      "instructions": 15596563624,
+      "cycles": 4912442482,
+      "wall_seconds": 3.109057,
+      "exit_code": 0,
+      "quiet": "unknown",
+      "launched_utc": "2027-01-01T18:10:18.110166Z",
+      "finished_utc": "2027-01-01T18:10:21.219267Z"
+    },
+    {
+      "subject": "ir_ref_bench",
+      "index": 19,
+      "argv": [
+        "ir_ref_bench"
+      ],
+      "instructions": 746028966,
+      "cycles": 263213102,
+      "wall_seconds": 0.093524,
+      "exit_code": 0,
+      "quiet": "unknown",
+      "launched_utc": "2027-01-01T18:10:21.219538Z",
+      "finished_utc": "2027-01-01T18:10:21.313096Z"
+    },
+    {
+      "subject": "ir_ref_bench 101000",
+      "index": 19,
+      "argv": [
+        "ir_ref_bench",
+        "101000"
+      ],
+      "instructions": 753573167,
+      "cycles": 257916002,
+      "wall_seconds": 0.085428,
+      "exit_code": 0,
+      "quiet": "unknown",
+      "launched_utc": "2027-01-01T18:10:21.313400Z",
+      "finished_utc": "2027-01-01T18:10:21.398852Z"
+    },
+    {
+      "subject": "IREntityTest",
+      "index": 19,
+      "argv": [
+        "IrredenEngineTest",
+        "--gtest_filter=IREntityTest.*"
+      ],
+      "instructions": 2836071791,
+      "cycles": 782103952,
+      "wall_seconds": 0.432788,
+      "exit_code": 0,
+      "quiet": "unknown",
+      "launched_utc": "2027-01-01T18:10:21.399147Z",
+      "finished_utc": "2027-01-01T18:10:21.831960Z"
+    },
+    {
+      "subject": "StaticWorld",
+      "index": 19,
+      "argv": [
+        "IrredenEngineTest",
+        "--gtest_filter=StaticWorld.*"
+      ],
+      "instructions": 3736430780,
+      "cycles": 1032975176,
+      "wall_seconds": 0.730471,
+      "exit_code": 0,
+      "quiet": "unknown",
+      "launched_utc": "2027-01-01T18:10:21.832317Z",
+      "finished_utc": "2027-01-01T18:10:22.562818Z"
+    },
+    {
+      "subject": "IrredenMathBench",
+      "index": 19,
+      "argv": [
+        "IrredenMathBench",
+        "trixel origin offsets",
+        "--benchmark-samples",
+        "10",
+        "--benchmark-warmup-time",
+        "0",
+        "--benchmark-no-analysis"
+      ],
+      "instructions": 15588420659,
+      "cycles": 5013173412,
+      "wall_seconds": 3.280808,
+      "exit_code": 0,
+      "quiet": "unknown",
+      "launched_utc": "2027-01-01T18:10:22.563316Z",
+      "finished_utc": "2027-01-01T18:10:25.844158Z"
+    },
+    {
+      "subject": "ir_ref_bench",
+      "index": 20,
+      "argv": [
+        "ir_ref_bench"
+      ],
+      "instructions": 745812486,
+      "cycles": 258474942,
+      "wall_seconds": 0.085902,
+      "exit_code": 0,
+      "quiet": "unknown",
+      "launched_utc": "2027-01-01T18:10:25.844467Z",
+      "finished_utc": "2027-01-01T18:10:25.930393Z"
+    },
+    {
+      "subject": "ir_ref_bench 101000",
+      "index": 20,
+      "argv": [
+        "ir_ref_bench",
+        "101000"
+      ],
+      "instructions": 752575284,
+      "cycles": 251596684,
+      "wall_seconds": 0.088742,
+      "exit_code": 0,
+      "quiet": "unknown",
+      "launched_utc": "2027-01-01T18:10:25.930684Z",
+      "finished_utc": "2027-01-01T18:10:26.019450Z"
+    },
+    {
+      "subject": "IREntityTest",
+      "index": 20,
+      "argv": [
+        "IrredenEngineTest",
+        "--gtest_filter=IREntityTest.*"
+      ],
+      "instructions": 2841394033,
+      "cycles": 698585421,
+      "wall_seconds": 0.401405,
+      "exit_code": 0,
+      "quiet": "unknown",
+      "launched_utc": "2027-01-01T18:10:26.019777Z",
+      "finished_utc": "2027-01-01T18:10:26.421225Z"
+    },
+    {
+      "subject": "StaticWorld",
+      "index": 20,
+      "argv": [
+        "IrredenEngineTest",
+        "--gtest_filter=StaticWorld.*"
+      ],
+      "instructions": 3741241232,
+      "cycles": 1039553440,
+      "wall_seconds": 0.698679,
+      "exit_code": 0,
+      "quiet": "unknown",
+      "launched_utc": "2027-01-01T18:10:26.421551Z",
+      "finished_utc": "2027-01-01T18:10:27.120253Z"
+    },
+    {
+      "subject": "IrredenMathBench",
+      "index": 20,
+      "argv": [
+        "IrredenMathBench",
+        "trixel origin offsets",
+        "--benchmark-samples",
+        "10",
+        "--benchmark-warmup-time",
+        "0",
+        "--benchmark-no-analysis"
+      ],
+      "instructions": 8613090615,
+      "cycles": 2793513677,
+      "wall_seconds": 1.707065,
+      "exit_code": 0,
+      "quiet": "unknown",
+      "launched_utc": "2027-01-01T18:10:27.121064Z",
+      "finished_utc": "2027-01-01T18:10:28.828162Z"
+    }
+  ]
+}
