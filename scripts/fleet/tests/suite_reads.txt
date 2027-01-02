@@ -135,6 +135,7 @@ engine/tools/bin/ir-acquire                                      test_ir_build_d
 engine/tools/bin/ir-acquire                                      test_ir_build_exclusion.py
 engine/tools/bin/ir-acquire                                      test_ir_build_hidden_edits.sh
 engine/tools/bin/ir-acquire                                      test_ir_build_memberless_archive.sh
+engine/tools/bin/ir-acquire                                      test_ir_build_ninja_tree.sh
 engine/tools/bin/ir-acquire                                      test_ir_build_outside_outputs.sh
 engine/tools/bin/ir-acquire                                      test_ir_build_record.sh
 engine/tools/bin/ir-acquire                                      test_ir_build_stale_target_real_cmake.sh
@@ -171,6 +172,7 @@ engine/tools/concurrency.toml                                    test_ir_build_e
 engine/tools/concurrency.toml                                    test_ir_build_fit_jobs.sh
 engine/tools/concurrency.toml                                    test_ir_build_hidden_edits.sh
 engine/tools/concurrency.toml                                    test_ir_build_memberless_archive.sh
+engine/tools/concurrency.toml                                    test_ir_build_ninja_tree.sh
 engine/tools/concurrency.toml                                    test_ir_build_outside_outputs.sh
 engine/tools/concurrency.toml                                    test_ir_build_record.sh
 engine/tools/concurrency.toml                                    test_ir_build_stale_target_real_cmake.sh
@@ -194,6 +196,7 @@ engine/tools/lib/build_tree.py                                   test_ir_build_e
 engine/tools/lib/build_tree.py                                   test_ir_build_fit_jobs.sh
 engine/tools/lib/build_tree.py                                   test_ir_build_hidden_edits.sh
 engine/tools/lib/build_tree.py                                   test_ir_build_memberless_archive.sh
+engine/tools/lib/build_tree.py                                   test_ir_build_ninja_tree.sh
 engine/tools/lib/build_tree.py                                   test_ir_build_outside_outputs.sh
 engine/tools/lib/build_tree.py                                   test_ir_build_record.sh
 engine/tools/lib/build_tree.py                                   test_ir_build_stale_target_real_cmake.sh
@@ -208,6 +211,7 @@ engine/tools/lib/concurrency_helpers.sh                          test_fleet_quie
 engine/tools/lib/concurrency_helpers.sh                          test_ir_build_exclusion.py
 engine/tools/lib/concurrency_helpers.sh                          test_ir_build_hidden_edits.sh
 engine/tools/lib/concurrency_helpers.sh                          test_ir_build_memberless_archive.sh
+engine/tools/lib/concurrency_helpers.sh                          test_ir_build_ninja_tree.sh
 engine/tools/lib/concurrency_helpers.sh                          test_ir_build_outside_outputs.sh
 engine/tools/lib/concurrency_helpers.sh                          test_ir_build_record.sh
 engine/tools/lib/concurrency_helpers.sh                          test_ir_build_stale_target_real_cmake.sh
@@ -237,6 +241,7 @@ engine/tools/lib/quiet_window.py                                 test_ir_build_e
 engine/tools/lib/quiet_window.py                                 test_ir_build_fit_jobs.sh
 engine/tools/lib/quiet_window.py                                 test_ir_build_hidden_edits.sh
 engine/tools/lib/quiet_window.py                                 test_ir_build_memberless_archive.sh
+engine/tools/lib/quiet_window.py                                 test_ir_build_ninja_tree.sh
 engine/tools/lib/quiet_window.py                                 test_ir_build_outside_outputs.sh
 engine/tools/lib/quiet_window.py                                 test_ir_build_record.sh
 engine/tools/lib/quiet_window.py                                 test_ir_build_stale_target_real_cmake.sh
