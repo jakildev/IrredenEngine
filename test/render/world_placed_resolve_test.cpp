@@ -134,6 +134,9 @@ class WorldPlacedResolveTest : public testing::Test {
         previousPoolEdge_ = IRRender::VoxelPoolConfig::getEdge();
         IRRender::VoxelPoolConfig::setSize(kPoolEdge);
         host_ = std::make_unique<RenderHost>(kGameResolution);
+        // Metal drops a dispatch issued with no command buffer open. Each frame's
+        // finish leaves one open for the next.
+        IRRender::device()->prepareFrameCommands();
 
         createNeighbourResources();
         bake_ = IRSystem::getSystemParams<BakeSystem>(
