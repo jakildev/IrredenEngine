@@ -89,26 +89,18 @@ PRUNE_ONE_IN = 256
 BUCKETS = ("graphql_read", "graphql_write", "graphql_api", "rest", "other")
 
 # `gh pr|issue <verb>`: GraphQL-backed commands, split by whether they mutate.
-GRAPHQL_READ_VERBS = frozenset({"view", "list", "status", "diff", "checks", "checkout"})
+GRAPHQL_READ_VERBS = frozenset({"view", "list", "ls", "status", "diff", "checks", "checkout"})
 GRAPHQL_WRITE_VERBS = frozenset({
-    "create", "edit", "comment", "close", "reopen", "merge", "ready", "review", "lock",
+    "create", "new", "edit", "comment", "close", "reopen", "merge", "ready", "review", "lock",
     "unlock", "delete", "transfer", "pin", "unpin", "develop", "revert", "update-branch",
 })
 # `gh run|workflow|cache <verb>`: REST-backed commands, split the same way.
 REST_VERBS = {
-    "run": (frozenset({"view", "list", "watch", "download"}),
+    "run": (frozenset({"view", "list", "ls", "watch", "download"}),
             frozenset({"cancel", "rerun", "delete"})),
-    "workflow": (frozenset({"view", "list"}), frozenset({"run", "enable", "disable"})),
-    "cache": (frozenset({"list"}), frozenset({"delete"})),
+    "workflow": (frozenset({"view", "list", "ls"}), frozenset({"run", "enable", "disable"})),
+    "cache": (frozenset({"list", "ls"}), frozenset({"delete"})),
 }
-# `/search` has a quota of its own, apart from the core pool `rest` stands for.
-_SEARCH_ENDPOINT_RE = re.compile(r"(?:https?://[^/]+/(?:api/v3/)?)?/*search/")
-# `gh api` flags that consume the next argument; the endpoint is the first
-# token that is neither a flag nor such a value.
-API_VALUE_FLAGS = frozenset({
-    "-X", "--method", "-H", "--header", "-f", "--raw-field", "-F", "--field", "--input",
-    "-q", "--jq", "-t", "--template", "--hostname", "--cache", "-p", "--preview",
-})
 API_BODY_FLAGS = frozenset({"-f", "--raw-field", "-F", "--field", "--input"})
 
 # The length of GitHub's core quota window; a sample carries only its end.
@@ -212,34 +204,34 @@ def resolve(override_var=None, env=None, skip_launcher=False):
 
 # --- Classification -----------------------------------------------------------
 
-def _api_tokens(args):
-    """(flag, value) for each flag of a `gh api` argv tail, with None for a
-    value it does not take or have, and (None, token) for each positional."""
-    rest = iter(args)
-    for tok in rest:
-        name, eq, value = tok.partition("=")
-        if not tok.startswith("-"):
-            yield None, tok
-        elif name in API_VALUE_FLAGS and not eq:
-            yield name, next(rest, "")
-        else:
-            yield name, value if eq else None
+def _take_word(args):
+    """(the next command word or "", the other tokens). gh looks for the word
+    before it knows which flags the command has, so up to there every flag
+    without a `=` takes the token after it."""
+    i = 0
+    while i < len(args) and args[i] != "--":
+        token = args[i]
+        if not token.startswith("-"):
+            return token, args[:i] + args[i + 1:]
+        i += 2 if "=" not in token and (token.startswith("--") or len(token) == 2) else 1
+    return "", args
 
 
-def _api_endpoint_and_access(args):
-    endpoint, method, has_body, query_mutates = None, None, False, False
-    for name, value in _api_tokens(args):
-        if name is None:
-            endpoint = value if endpoint is None else endpoint
-        elif name in ("-X", "--method"):
+def _api_route_and_access(args):
+    positionals, flags = fleet_label_guard.parse_flags(args, fleet_label_guard.API_VALUE_FLAGS)
+    endpoint, _ = fleet_label_guard.endpoint_route(positionals[0] if positionals else "")
+    method, has_body, query_mutates = None, False, False
+    for name, value in flags:
+        if name in ("-X", "--method"):
             method = value.upper()
         elif name in API_BODY_FLAGS:
             has_body = True
             if value.startswith("query=") and "mutation" in value:
                 query_mutates = True
-    if endpoint == "graphql":
+    if fleet_label_guard.is_graphql(endpoint):
         return "graphql_api", "write" if query_mutates else "read"
-    if endpoint and _SEARCH_ENDPOINT_RE.match(endpoint):
+    # `/search` has a quota of its own, apart from the core pool `rest` stands for.
+    if endpoint and endpoint[0].lower() == "search":
         return "other", "unknown"
     if method is None:
         method = "POST" if has_body else "GET"
@@ -248,20 +240,17 @@ def _api_endpoint_and_access(args):
 
 def classify(args):
     """(route, access) for one `gh` argv tail; the argv itself is never kept."""
-    if not args:
-        return "other", "unknown"
-    head = args[0]
+    head, rest = _take_word(list(args))
+    if head == "api":
+        return _api_route_and_access(rest)
+    verb, _ = _take_word(rest)
     if head in ("pr", "issue"):
-        verb = args[1] if len(args) > 1 else ""
         if verb in GRAPHQL_READ_VERBS:
             return "graphql", "read"
         if verb in GRAPHQL_WRITE_VERBS:
             return "graphql", "write"
         return "other", "unknown"
-    if head == "api":
-        return _api_endpoint_and_access(args[1:])
     if head in REST_VERBS:
-        verb = args[1] if len(args) > 1 else ""
         for verbs, access in zip(REST_VERBS[head], ("read", "write")):
             if verb in verbs:
                 return "rest", access
@@ -270,9 +259,11 @@ def classify(args):
 
 def paginates(args):
     """Whether one `gh` argv tail asks `gh api` for every page."""
-    return args[:1] == ["api"] and any(
+    head, rest = _take_word(list(args))
+    return head == "api" and any(
         name == "--paginate" and (value is None or value.lower() not in ("false", "f", "0"))
-        for name, value in _api_tokens(args[1:]))
+        for name, value in fleet_label_guard.parse_flags(
+            rest, fleet_label_guard.API_VALUE_FLAGS)[1])
 
 
 def bucket(route, access):

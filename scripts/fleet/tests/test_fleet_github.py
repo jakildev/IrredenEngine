@@ -53,6 +53,15 @@ SECRETS = ("secret-owner", "secret-repo", "4242", "TITLE-SECRET", "BODY-SECRET",
            "https://github.com/secret-owner/secret-repo/issues/4242", "ghp_TOKENSECRET")
 
 
+# What gh sends to the GraphQL endpoint, and so to that quota.
+GRAPHQL_SPELLINGS = ("graphql", "/graphql", "https://api.github.com/graphql",
+                     "HTTPS://api.github.com/graphql?x=1", "https://ghe.example/api/graphql")
+# gh takes the repository ahead of the verb, and ahead of the command too.
+REST_LIST_FORMS = (["run", "-R", "o/r", "list"], ["workflow", "--repo=o/r", "list"],
+                   ["cache", "ls"], ["run", "-Ro/r", "ls"], ["workflow", "--repo", "o/r", "ls"],
+                   ["-R", "o/r", "run", "list"], ["run", "-L", "1", "list"])
+
+
 def make_gh(directory, body=STUB_BODY):
     """An executable `gh` in `directory`; returns the path `shutil.which` finds."""
     d = Path(directory)
@@ -74,6 +83,12 @@ def events_in(root):
     if not root.is_dir():
         return []
     return sorted(p for p in root.rglob("*") if p.is_file())
+
+
+def same_path(a, b):
+    """Whether two paths are spelled alike. MSYS2 Python joins with `/` but
+    lists a directory with a backslash, and Path's own `==` tells them apart."""
+    return a.parts == b.parts
 
 
 class Base(unittest.TestCase):
@@ -145,9 +160,15 @@ class Classification(unittest.TestCase):
         (["pr", "frobnicate"], ("other", "unknown")),
         (["api", "graphql", "-f", "query=query { viewer { login } }"], ("graphql_api", "read")),
         (["api", "graphql", "-f", "query=mutation { x }"], ("graphql_api", "write")),
+        *((["api", endpoint, "-f", "query={rateLimit{cost}}"], ("graphql_api", "read"))
+          for endpoint in GRAPHQL_SPELLINGS),
+        (["api", "/graphql", "-f", "query=mutation { x }"], ("graphql_api", "write")),
+        (["api", "repos/o/r/contents/graphql"], ("rest", "read")),
         (["api", "repos/o/r/pulls?per_page=100&page=2"], ("rest", "read")),
         (["api", "--paginate", "repos/o/r/issues"], ("rest", "read")),
         (["api", "-X", "PATCH", "repos/o/r/pulls/1", "--input", "-"], ("rest", "write")),
+        (["api", "-XPATCH", "repos/o/r/pulls/1"], ("rest", "write")),
+        (["-X", "PATCH", "api", "repos/o/r/pulls/1"], ("rest", "write")),
         (["api", "--method=DELETE", "repos/o/r/issues/1/labels/x"], ("rest", "write")),
         (["api", "repos/o/r/issues/1/labels", "-f", "labels[]=x"], ("rest", "write")),
         (["api", "-H", "Accept: x", "repos/o/r"], ("rest", "read")),
@@ -159,6 +180,13 @@ class Classification(unittest.TestCase):
         (["run", "list"], ("rest", "read")),
         (["run", "view", "1", "--log"], ("rest", "read")),
         (["run", "rerun", "1"], ("rest", "write")),
+        *((args, ("rest", "read")) for args in REST_LIST_FORMS),
+        (["run", "-R", "o/r", "rerun", "1"], ("rest", "write")),
+        (["workflow", "--repo", "o/r", "run", "x.yml"], ("rest", "write")),
+        (["pr", "-R", "o/r", "ls"], ("graphql", "read")),
+        (["issue", "--repo=o/r", "new", "--title", "t"], ("graphql", "write")),
+        (["run", "-R", "list"], ("other", "unknown")),
+        (["run", "-R", "o/r", "--", "list"], ("other", "unknown")),
         (["run", "frobnicate"], ("other", "unknown")),
         (["run"], ("other", "unknown")),
         (["workflow", "list"], ("rest", "read")),
@@ -178,6 +206,7 @@ class Classification(unittest.TestCase):
         for args, want in (
             (["api", "repos/o/r/issues", "--paginate"], True),
             (["api", "--paginate=true", "repos/o/r/issues"], True),
+            (["-X", "GET", "api", "repos/o/r/issues", "--paginate"], True),
             (["api", "--paginate=false", "repos/o/r/issues"], False),
             (["api", "repos/o/r/issues"], False),
             (["api", "repos/o/r/issues/1/comments", "-f", "--paginate"], False),
@@ -478,6 +507,16 @@ class CoreWindow(Base):
         self.assertIn("recorded 1 gh command attempts (one attempt can be zero, one or many "
                       "requests), 1 of them paging, most from worktree pool-1 (1)", self.say())
 
+    def test_every_spelling_lands_in_its_own_pool(self):
+        self.add(FLEET_ASSIGNED_WORKTREE="/clone/pool-1")
+        for endpoint in GRAPHQL_SPELLINGS:
+            self.add("api", endpoint, "--paginate", "-f", "query={rateLimit{cost}}",
+                     FLEET_ASSIGNED_WORKTREE="/clone/pool-2")
+        for args in REST_LIST_FORMS[:3]:
+            self.add(*args)
+        self.assertIn("recorded 4 gh command attempts (one attempt can be zero, one or many "
+                      "requests), 0 of them paging, most from worktree pool-3 (3)", self.say())
+
     def test_events_with_no_identity_are_named_apart(self):
         self.add()
         for _ in range(2):
@@ -503,7 +542,7 @@ class CoreWindow(Base):
         real_iterdir = Path.iterdir
 
         def prune_then_list(path):
-            if path == gone:
+            if same_path(path, gone):
                 fleet_github.shutil.rmtree(path)
             return real_iterdir(path)
 
@@ -527,7 +566,7 @@ class CoreWindow(Base):
             real = getattr(Path, name)
 
             def call(this, *args, **kwargs):
-                if this == target:
+                if same_path(this, target):
                     raise error(13, "refused")
                 return real(this, *args, **kwargs)
             return unittest.mock.patch.object(Path, name, autospec=True, side_effect=call)
