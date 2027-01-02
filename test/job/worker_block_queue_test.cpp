@@ -5,6 +5,8 @@
 #include <irreden/job/worker_block_queue.hpp>
 
 #include <memory>
+#include <numeric>
+#include <stdexcept>
 #include <vector>
 
 namespace {
@@ -73,5 +75,42 @@ TEST(WorkerBlockQueueTest, ResetStartsAnEmptyFrame) {
     ASSERT_EQ(drained.size(), 1u);
     EXPECT_EQ(drained[0], 42);
 }
+
+// A frame of two dispatches: the second raises the bound and keeps what the
+// first queued. Pushing up to a bound never grows the storage.
+TEST(WorkerBlockQueueTest, ReserveRaisesTheBoundAndKeepsEarlierEntries) {
+    Queue queue;
+    queue.reset(100);
+    std::size_t capacity = queue.capacity();
+    for (int i = 0; i < 100; ++i) {
+        queue.push(i);
+    }
+    EXPECT_EQ(queue.capacity(), capacity);
+
+    queue.reserve(1000);
+    capacity = queue.capacity();
+    EXPECT_GE(capacity, 1000u);
+    for (int i = 100; i < 1000; ++i) {
+        queue.push(i);
+    }
+    EXPECT_EQ(queue.capacity(), capacity);
+
+    std::vector<int> expected(1000);
+    std::iota(expected.begin(), expected.end(), 0);
+    std::vector<int> drained;
+    queue.forEach([&drained](int value) { drained.push_back(value); });
+    EXPECT_EQ(drained, expected);
+}
+
+#ifndef IR_RELEASE
+TEST(WorkerBlockQueueTest, PushingPastTheBoundAsserts) {
+    Queue queue;
+    queue.reset(10);
+    for (int i = 0; i < static_cast<int>(Queue::kBlock); ++i) {
+        queue.push(i);
+    }
+    EXPECT_THROW(queue.push(0), std::runtime_error);
+}
+#endif
 
 } // namespace

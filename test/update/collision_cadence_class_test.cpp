@@ -40,9 +40,12 @@
 #include <array>
 #include <cstdint>
 #include <list>
+#include <map>
 #include <memory>
 #include <optional>
 #include <stdexcept>
+#include <tuple>
+#include <utility>
 #include <vector>
 
 // The collision pipeline with cadence classes taken from world chunks
@@ -1640,5 +1643,142 @@ TEST_P(CollisionCadenceClassTest, HeldPairsStayInPairOrderWhenContactTimeOpposes
 }
 
 INSTANTIATE_TEST_SUITE_P(InlineAndTwoWorkers, CollisionCadenceClassTest, testing::Values(0, 2));
+
+// ---- Sleep results of an update both classes are due in -----------------
+
+class CollisionCadenceSleepResultTest : public testing::TestWithParam<int> {
+  protected:
+    using Response = IRSystem::System<IRSystem::COLLISION_RESPONSE>;
+
+    // What one body's result must hold: its class, whether its floor plane
+    // holds it up, and the solids that do.
+    using Expected = std::tuple<IRSystem::CadenceClassId, bool, std::vector<EntityId>>;
+    using Results = std::map<EntityId, Expected>;
+
+    static constexpr EntityId kNoSolid = IREntity::kNullEntity;
+
+    // A spot of its own for each thing, clear of every other.
+    vec3 nextSpot() {
+        const int spot = m_spots++;
+        return vec3(
+            3.0f * static_cast<float>(spot % 64),
+            3.0f * static_cast<float>(spot / 64),
+            0.0f
+        );
+    }
+
+    std::vector<std::pair<vec3, EntityId>> makeSolids(int count) {
+        std::vector<std::pair<vec3, EntityId>> solids;
+        for (int i = 0; i < count; ++i) {
+            const vec3 top = nextSpot();
+            const EntityId solid = IREntity::createEntity(
+                C_LocalTransform{top + vec3(0.0f, 0.0f, 0.5f)},
+                C_ColliderIso3DAABB{vec3(0.5f)},
+                C_CollisionLayer{kLayer, kLayer, true},
+                C_Static{}
+            );
+            solids.emplace_back(top, solid);
+        }
+        return solids;
+    }
+
+    // A body flush on `top`, held by `solid`, or by its floor plane without one.
+    void makeResting(
+        vec3 top, IRSystem::CadenceClassId cls, bool meetsBodies, EntityId solid = kNoSolid
+    ) {
+        C_CollisionResponse response{0.0f, 0.0f, true, top.z};
+        response.hasFloor_ = solid == kNoSolid;
+        const EntityId body = IREntity::createEntity(
+            C_LocalTransform{top - vec3(0.0f, 0.0f, 0.5f)},
+            C_Velocity3D{vec3(0.0f)},
+            C_Acceleration3D{0.0f, 0.0f, 20.0f},
+            C_ColliderIso3DAABB{vec3(0.5f)},
+            C_CollisionLayer{kLayer, kLayer, true},
+            response
+        );
+        if (meetsBodies) {
+            IREntity::setComponent(body, IRComponents::C_BodyContactResponse{});
+        }
+        if (cls == kFarClass) {
+            IREntity::setComponent(body, C_CadenceClass<1>{});
+        }
+        std::vector<EntityId> supports;
+        if (solid != kNoSolid) {
+            supports.push_back(solid);
+        }
+        m_expected[body] = Expected{cls, response.hasFloor_, supports};
+    }
+
+    // The update's results by body; a body with two is a failure.
+    static Results results(World &world) {
+        Response &response = *IRSystem::getSystemParams<Response>(world.response_);
+        Results found;
+        response.sleepResults_.forEach([&](const Response::SleepResult &result) {
+            const auto supports = response.sleepSupportsByWorker_[result.supportWorker_].begin() +
+                                  static_cast<std::ptrdiff_t>(result.supportOffset_);
+            const Expected held{
+                result.class_,
+                result.floorSupport_,
+                std::vector<EntityId>(
+                    supports,
+                    supports + static_cast<std::ptrdiff_t>(result.supportCount_)
+                )
+            };
+            EXPECT_TRUE(found.emplace(result.entity_, held).second)
+                << "two results for body " << result.entity_;
+        });
+        return found;
+    }
+
+    void expectResults(const Results &found) const {
+        EXPECT_EQ(found.size(), m_expected.size());
+        const auto differs =
+            std::mismatch(found.begin(), found.end(), m_expected.begin(), m_expected.end());
+        EXPECT_TRUE(differs.first == found.end() && differs.second == m_expected.end())
+            << "first difference at body "
+            << (differs.second == m_expected.end() ? kNoSolid : differs.second->first);
+    }
+
+    int m_spots = 0;
+    Results m_expected;
+};
+
+// Each class alone has more opted-in bodies than the store keeps spare for
+// every executor together, and those store nothing until both classes ran.
+TEST_P(CollisionCadenceSleepResultTest, EveryBodyOfBothClassesHasOneResultOfItsOwn) {
+    constexpr int kFloorBodies = 300;
+    constexpr int kFloorContactBodies = 400;
+    constexpr int kSolidBodies = 60;
+    World world(kFarCadence, GetParam());
+    const auto solids = makeSolids(2 * kSolidBodies);
+    // What rests on a solid that has yet to settle stores no result.
+    world.tick(16);
+    std::size_t solid = 0;
+    for (const IRSystem::CadenceClassId cls : {IRSystem::kDefaultCadenceClass, kFarClass}) {
+        for (int i = 0; i < kFloorBodies; ++i) {
+            makeResting(nextSpot(), cls, false);
+        }
+        for (int i = 0; i < kFloorContactBodies; ++i) {
+            makeResting(nextSpot(), cls, true);
+        }
+        for (int i = 0; i < kSolidBodies; ++i, ++solid) {
+            makeResting(solids[solid].first, cls, i % 2 == 0, solids[solid].second);
+        }
+    }
+
+    world.tickToFarDue();
+    expectResults(results(world));
+
+    world.tick();
+    ASSERT_FALSE(IRSystem::cadenceClassDue(IRTime::Events::UPDATE, kFarClass));
+    std::erase_if(m_expected, [](const auto &body) {
+        return std::get<0>(body.second) == kFarClass;
+    });
+    expectResults(results(world));
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    InlineAndFourWorkers, CollisionCadenceSleepResultTest, testing::Values(0, 4)
+);
 
 } // namespace

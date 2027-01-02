@@ -2,6 +2,7 @@
 #define WORKER_BLOCK_QUEUE_H
 
 #include <irreden/ir_job.hpp>
+#include <irreden/ir_profile.hpp>
 
 #include <atomic>
 #include <cstddef>
@@ -16,6 +17,9 @@ namespace IRJob {
 /// per block instead of once per entry. Every claimed block is full except
 /// each executor's current one, whose unfilled tail `forEach` skips.
 ///
+/// A frame of several dispatches resets once, then calls `reserve` before each
+/// later dispatch; the entries of the earlier ones stay queued.
+///
 /// Push only from the thread whose `workerId()` names the slot (every
 /// executor of one dispatch, main thread included); drain only after the
 /// dispatch has joined.
@@ -26,13 +30,18 @@ template <typename Entry> class WorkerBlockQueue {
     /// Main thread, before the dispatch. `population` bounds the number of
     /// entries this dispatch can push. Storage only grows.
     void reset(std::size_t population) {
-        const std::size_t executors = static_cast<std::size_t>(workerCount()) + 1u;
-        const std::size_t capacity = population + executors * kBlock;
-        if (m_entries.size() < capacity) {
-            m_entries.resize(capacity);
-        }
-        m_cursors.assign(executors, Cursor{});
+        m_cursors.assign(static_cast<std::size_t>(workerCount()) + 1u, Cursor{});
         m_claimed.store(0, std::memory_order_relaxed);
+        reserve(population);
+    }
+
+    /// Main thread, between dispatches. Raises the bound to `population`
+    /// entries counted from the last `reset`, queued ones included.
+    void reserve(std::size_t population) {
+        const std::size_t slots = population + m_cursors.size() * kBlock;
+        if (m_entries.size() < slots) {
+            m_entries.resize(slots);
+        }
     }
 
     void push(const Entry &entry) {
@@ -40,6 +49,10 @@ template <typename Entry> class WorkerBlockQueue {
         if (cursor.next_ == cursor.end_) {
             cursor.next_ = m_claimed.fetch_add(kBlock, std::memory_order_relaxed);
             cursor.end_ = cursor.next_ + kBlock;
+            IR_ASSERT(
+                cursor.end_ <= m_entries.size(),
+                "WorkerBlockQueue took more entries than its population bound"
+            );
         }
         m_entries[cursor.next_++] = entry;
     }
@@ -65,6 +78,11 @@ template <typename Entry> class WorkerBlockQueue {
         std::size_t count = 0;
         forEach([&count](const Entry &) { ++count; });
         return count;
+    }
+
+    /// Entries the storage holds room for, queued or not.
+    std::size_t capacity() const {
+        return m_entries.capacity();
     }
 
   private:
