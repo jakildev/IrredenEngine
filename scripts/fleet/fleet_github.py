@@ -359,22 +359,30 @@ def prune(root, now=None, retention_hours=RETENTION_HOURS):
     return removed
 
 
-def iter_events(root, since, until):
+def iter_events(root, since, until, strict=False):
     """Complete events with since <= ts < until (aware datetimes). Hidden temp
-    files, non-JSON, and malformed events are skipped."""
+    files, non-JSON, and malformed events are skipped. `strict` raises the
+    OSError of a read that would leave events out: any failure on the root, and
+    below it all but an entry that is gone or an hour that is no directory."""
     lo, hi = since.timestamp(), until.timestamp()
     try:
         entries = sorted(Path(root).iterdir())
     except OSError:
+        if strict:
+            raise
         return
     for entry in entries:
         start = _hour_start(entry.name)
-        if start is None or start + 3600 <= lo or start >= hi or not entry.is_dir():
+        if start is None or start + 3600 <= lo or start >= hi:
             continue
-        # A concurrent writer's prune() can remove the shard after the is_dir().
+        # A concurrent writer's prune() can remove the shard at any point here.
         try:
             paths = sorted(entry.iterdir())
+        except (FileNotFoundError, NotADirectoryError):
+            continue
         except OSError:
+            if strict:
+                raise
             continue
         for path in paths:
             if path.name.startswith(".") or not path.name.endswith(".json"):
@@ -382,7 +390,11 @@ def iter_events(root, since, until):
             try:
                 event = json.loads(path.read_text(encoding="utf-8"))
                 ts = dt.datetime.fromisoformat(event["ts"].replace("Z", "+00:00")).timestamp()
-            except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            except (FileNotFoundError, ValueError, KeyError, TypeError, AttributeError):
+                continue
+            except OSError:
+                if strict:
+                    raise
                 continue
             if lo <= ts < hi:
                 yield event
@@ -411,11 +423,18 @@ def _utc(epoch):
 
 def _core_attempts(event_root, identity, since, until):
     """What this host recorded on one identity's core quota, as text."""
-    if not event_root or not Path(event_root).is_dir():
-        return "this host has no gh accounting"
+    no_accounting = "this host has no gh accounting"
+    if not event_root:
+        return no_accounting
+    try:
+        events = list(iter_events(event_root, since, until, strict=True))
+    except (FileNotFoundError, NotADirectoryError):
+        return no_accounting
+    except OSError as exc:
+        return f"the gh command attempts are unavailable (unreadable accounting: {exc.strerror})"
     total = paging = unidentified = 0
     by_source = {}
-    for event in iter_events(event_root, since, until):
+    for event in events:
         if bucket(event.get("route"), event.get("access")) != "rest":
             continue
         if event.get("identity") not in ("user", "app"):

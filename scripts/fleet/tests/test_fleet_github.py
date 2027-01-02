@@ -381,8 +381,8 @@ class Events(Base):
         real_iterdir = Path.iterdir
 
         def prune_then_list(path):
-            # A concurrent writer's prune() lands between iter_events' is_dir()
-            # and its listing of this shard.
+            # A concurrent writer's prune() lands between iter_events' listing of
+            # the root and its listing of this shard.
             if path == old:
                 shutil.rmtree(path)
             return real_iterdir(path)
@@ -518,6 +518,33 @@ class CoreWindow(Base):
                 text = fleet_github.describe_core_window(self.sample(), root)
                 self.assertIn("4600 of 5000 requests; this host has no gh accounting", text)
                 self.assertNotIn("recorded", text)
+
+    def test_a_failed_read_is_never_a_count(self):
+        path = self.add()
+        self.add(ago=2999)
+
+        def refuse(name, target, error):
+            real = getattr(Path, name)
+
+            def call(this, *args, **kwargs):
+                if this == target:
+                    raise error(13, "refused")
+                return real(this, *args, **kwargs)
+            return unittest.mock.patch.object(Path, name, autospec=True, side_effect=call)
+
+        for name, target in (("iterdir", self.events), ("iterdir", path.parent),
+                             ("read_text", path)):
+            with self.subTest(target=target), refuse(name, target, PermissionError):
+                text = self.say()
+                self.assertIn("counted 4600 of 5000 requests; the gh command attempts are "
+                              "unavailable (unreadable accounting: refused)", text)
+                self.assertNotIn("recorded", text)
+                since, until = (dt.datetime.fromtimestamp(t, dt.timezone.utc)
+                                for t in (self.RESET - 3600, self.RESET))
+                self.assertEqual(len(list(fleet_github.iter_events(self.events, since, until))),
+                                 0 if target == self.events else 1, "other readers go on")
+        with refuse("read_text", path, FileNotFoundError):
+            self.assertIn("recorded 1 gh command attempts", self.say(), "a file that is gone")
 
     def test_a_sample_without_a_usable_reset_gives_no_attempts(self):
         self.add()

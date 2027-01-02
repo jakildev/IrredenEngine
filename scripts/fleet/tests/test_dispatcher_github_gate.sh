@@ -337,6 +337,20 @@ assert_eq "$(tally "$out"):$(counted)" "1:1:0" "no timeout binary: the gate clos
 assert_contains "$(budget_lines "$out")" "the count of gh command attempts is unavailable" \
     "no timeout binary: the line says so"
 
+attempts 3 pool-3 600
+chmod 000 "$EVENTS"
+if ls "$EVENTS" >/dev/null 2>&1; then
+    echo "  (this user reads a mode-000 directory; test_fleet_github.py covers the case)"
+else
+    rc=0
+    out=$(transition 2) || rc=$?
+    assert_eq "$rc:$(tally "$out")" "0:1:1" "unreadable root: the closure is logged and the ticks finish"
+    assert_contains "$(budget_lines "$out")" \
+        "counted 4600 of 5000 requests; the gh command attempts are unavailable" \
+        "unreadable root: the line says so, not zero"
+fi
+chmod 700 "$EVENTS"
+
 echo "T16: the sample stays inside the dispatcher"
 assert_eq "$("$DISPATCHER" --gate-status shared | tr -d '\r')" "closed:github_core[user] util=92%" \
     "--gate-status shared prints one line"
