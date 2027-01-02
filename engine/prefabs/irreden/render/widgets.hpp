@@ -12,6 +12,7 @@
 #include <irreden/render/components/component_gui_hover_state.hpp>
 #include <irreden/render/components/component_widget_focus_request.hpp>
 #include <irreden/render/components/component_widget_input_frame.hpp>
+#include <irreden/render/components/component_widget_table.hpp>
 #include <irreden/input/components/component_hitbox_2d_gui.hpp>
 #include <irreden/common/components/component_tags_all.hpp>
 #include <irreden/render/gui_rect.hpp>
@@ -649,6 +650,54 @@ inline void setListItems(IREntity::EntityId widget, std::vector<std::string> ite
         list.topIndex(IREntity::getComponent<IRComponents::C_Widget>(widget).size_.y);
 }
 
+// A table of text cells: `table` carries the header, the rows and the column
+// options; the layout is made by WIDGET_RENDER_TABLE on the first frame it is
+// drawn. A table takes a click only when `table.selectable_`.
+inline IREntity::EntityId
+makeTable(IRMath::ivec2 pos, IRMath::ivec2 size, IRComponents::C_WidgetTable table) {
+    const int rowCount = static_cast<int>(table.rows_.size());
+    table.selectedRow_ = rowCount == 0 ? -1 : IRMath::clamp(table.selectedRow_, -1, rowCount - 1);
+    table.revealRow_ = table.selectedRow_;
+    detail::prepareWidgetFont(table.font_);
+    return IREntity::createEntity(
+        IRComponents::C_Widget{IRComponents::WidgetKind::TABLE, size},
+        IRComponents::C_GuiPosition{pos},
+        IRComponents::C_GuiElement{},
+        IRComponents::C_WidgetState{},
+        std::move(table),
+        IRComponents::C_HitBox2DGui{size}
+    );
+}
+
+inline void setTableHeader(IREntity::EntityId widget, std::vector<std::string> header) {
+    IREntity::getComponent<IRComponents::C_WidgetTable>(widget).setHeader(std::move(header));
+}
+
+// Replaces the table's rows. A selection still inside the new rows stays
+// selected, any other clears; the scroll offset is clamped when the new rows
+// are laid out, so a wheel position over a still-selected row is kept.
+inline void setTableRows(IREntity::EntityId widget, std::vector<std::vector<std::string>> rows) {
+    IREntity::getComponent<IRComponents::C_WidgetTable>(widget).setRows(std::move(rows));
+}
+
+inline int tableSelectedRow(IREntity::EntityId widget) {
+    return IREntity::getComponent<IRComponents::C_WidgetTable>(widget).selectedRow_;
+}
+
+// Scrolls the newly selected row into view, on the next drawn frame, when and
+// only when the call changes the selection: the `setListSelectedIndex`
+// contract. A negative row clears the selection.
+inline void setTableSelectedRow(IREntity::EntityId widget, int row) {
+    auto &table = IREntity::getComponent<IRComponents::C_WidgetTable>(widget);
+    const int rowCount = static_cast<int>(table.rows_.size());
+    const int selected = rowCount == 0 ? -1 : IRMath::clamp(row, -1, rowCount - 1);
+    if (selected == table.selectedRow_) {
+        return;
+    }
+    table.selectedRow_ = selected;
+    table.revealRow_ = selected;
+}
+
 // The GUI canvas size widget geometry is laid out against outside a tick: the
 // size WIDGET_INPUT last published, or the live canvas before its first frame.
 inline IRMath::ivec2 guiCanvasSize() {
@@ -889,6 +938,7 @@ inline bool imageLoaded(IREntity::EntityId widget) {
 #include <irreden/render/systems/system_widget_apply_radio.hpp>
 #include <irreden/render/systems/system_widget_apply_scroll.hpp>
 #include <irreden/render/systems/system_widget_apply_slider.hpp>
+#include <irreden/render/systems/system_widget_apply_table.hpp>
 #include <irreden/render/systems/system_widget_apply_text_input.hpp>
 #include <irreden/render/systems/system_widget_input.hpp>
 #include <irreden/render/systems/system_widget_render_button.hpp>
@@ -903,6 +953,7 @@ inline bool imageLoaded(IREntity::EntityId widget) {
 #include <irreden/render/systems/system_widget_render_radio.hpp>
 #include <irreden/render/systems/system_widget_render_scroll.hpp>
 #include <irreden/render/systems/system_widget_render_slider.hpp>
+#include <irreden/render/systems/system_widget_render_table.hpp>
 #include <irreden/render/systems/system_widget_render_text_input.hpp>
 
 namespace IRPrefab::Widget {
@@ -927,14 +978,14 @@ constexpr std::uint32_t kInteractiveKinds =
     kindMask(Kind::BUTTON) | kindMask(Kind::SLIDER) | kindMask(Kind::CHECKBOX) |
     kindMask(Kind::LIST) | kindMask(Kind::DROPDOWN) | kindMask(Kind::RADIO) |
     kindMask(Kind::TEXT_INPUT) | kindMask(Kind::SCROLL) | kindMask(Kind::COLOR_SWATCH) |
-    kindMask(Kind::HIT_REGION) | kindMask(Kind::NUMBER_FIELD);
+    kindMask(Kind::HIT_REGION) | kindMask(Kind::NUMBER_FIELD) | kindMask(Kind::TABLE);
 
 constexpr std::uint32_t kRenderedKinds =
     kindMask(Kind::PANEL) | kindMask(Kind::LABEL) | kindMask(Kind::BUTTON) |
     kindMask(Kind::SLIDER) | kindMask(Kind::CHECKBOX) | kindMask(Kind::LIST) |
     kindMask(Kind::DROPDOWN) | kindMask(Kind::RADIO) | kindMask(Kind::TEXT_INPUT) |
     kindMask(Kind::SCROLL) | kindMask(Kind::COLOR_SWATCH) | kindMask(Kind::NUMBER_FIELD) |
-    kindMask(Kind::IMAGE);
+    kindMask(Kind::IMAGE) | kindMask(Kind::TABLE);
 
 inline std::optional<SystemSpec> inputSystemSpec(Kind kind) {
     switch (kind) {
@@ -970,6 +1021,10 @@ inline std::optional<SystemSpec> inputSystemSpec(Kind kind) {
         return SystemSpec{IRSystem::WIDGET_APPLY_SCROLL, []() {
                               return IRSystem::createSystem<IRSystem::WIDGET_APPLY_SCROLL>();
                           }};
+    case Kind::TABLE:
+        return SystemSpec{IRSystem::WIDGET_APPLY_TABLE, []() {
+                              return IRSystem::createSystem<IRSystem::WIDGET_APPLY_TABLE>();
+                          }};
     default:
         return std::nullopt;
     }
@@ -1004,6 +1059,10 @@ inline std::optional<SystemSpec> renderSystemSpec(Kind kind) {
     case Kind::LIST:
         return SystemSpec{IRSystem::WIDGET_RENDER_LIST, []() {
                               return IRSystem::createSystem<IRSystem::WIDGET_RENDER_LIST>();
+                          }};
+    case Kind::TABLE:
+        return SystemSpec{IRSystem::WIDGET_RENDER_TABLE, []() {
+                              return IRSystem::createSystem<IRSystem::WIDGET_RENDER_TABLE>();
                           }};
     case Kind::RADIO:
         return SystemSpec{IRSystem::WIDGET_RENDER_RADIO, []() {

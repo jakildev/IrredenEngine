@@ -272,6 +272,25 @@ textTableCells(const sol::object &value, const char *caller, const char *what) {
     );
 }
 
+// A table's rows: a list of lists of strings, which must be given.
+inline std::vector<std::vector<std::string>>
+textTableRows(const sol::object &rows, const char *caller) {
+    if (rows.get_type() != sol::type::table) {
+        throw sol::error{std::string(caller) + ": rows must be a list of rows"};
+    }
+    const sol::table rowList = rows.as<sol::table>();
+    std::vector<std::vector<std::string>> parsed;
+    parsed.reserve(rowList.size());
+    for (std::size_t index = 1; index <= rowList.size(); ++index) {
+        const sol::object row = rowList[index];
+        if (row.get_type() != sol::type::table) {
+            throw sol::error{std::string(caller) + ": a row must be a list of strings"};
+        }
+        parsed.push_back(textTableCells(row, caller, "a row"));
+    }
+    return parsed;
+}
+
 // The array of whole numbers in [0, kTextTableMaxWidth] under `key`.
 inline std::vector<int>
 textTableWidths(const sol::table &table, const char *key, const char *caller) {
@@ -447,19 +466,7 @@ inline void bindText(LuaScript &script) {
 
         IRPrefab::TextTable::Spec tableSpec;
         tableSpec.header_ = textTableCells(table["header"], kCaller, "header");
-        const sol::object rows = table["rows"];
-        if (rows.get_type() != sol::type::table) {
-            throw sol::error{std::string(kCaller) + ": rows must be a list of rows"};
-        }
-        const sol::table rowList = rows.as<sol::table>();
-        tableSpec.rows_.reserve(rowList.size());
-        for (std::size_t index = 1; index <= rowList.size(); ++index) {
-            const sol::object row = rowList[index];
-            if (row.get_type() != sol::type::table) {
-                throw sol::error{std::string(kCaller) + ": a row must be a list of strings"};
-            }
-            tableSpec.rows_.push_back(textTableCells(row, kCaller, "a row"));
-        }
+        tableSpec.rows_ = textTableRows(table["rows"], kCaller);
         tableSpec.width_ = integerOption(table, "width", 0, 1, kTextTableMaxWidth, kCaller);
         if (tableSpec.width_ == 0) {
             throw sol::error{std::string(kCaller) + ": width is required"};

@@ -127,6 +127,7 @@
 #include <irreden/render/components/component_widget_hotkey.hpp>
 #include <irreden/render/components/component_widget_image.hpp>
 #include <irreden/render/components/component_widget_input_frame.hpp>
+#include <irreden/render/components/component_widget_table.hpp>
 #include <irreden/render/components/component_widget_theme.hpp>
 #include <irreden/render/components/component_zoom_level.hpp>
 #include <irreden/render/systems/system_perf_stats_overlay.hpp>
@@ -433,6 +434,7 @@ IR_SAVE_OPT_IN(IRComponents::C_WidgetPanel, 2)
 IR_SAVE_OPT_IN(IRComponents::C_WidgetRadio, 1)
 IR_SAVE_OPT_IN(IRComponents::C_WidgetScroll, 1)
 IR_SAVE_OPT_IN_HAND_WRITTEN(IRComponents::C_WidgetSlider, 4)
+IR_SAVE_OPT_IN(IRComponents::C_WidgetTable, 1)
 IR_SAVE_OPT_IN(IRComponents::C_WidgetTextInput, 1)
 IR_SAVE_OPT_IN_HAND_WRITTEN(IRComponents::C_WidgetState, 2)
 IR_SAVE_OPT_IN_HAND_WRITTEN(IRComponents::C_WidgetHotkey, 1)
@@ -684,6 +686,7 @@ using AllEngineComponents = std::tuple<
     IRComponents::C_WidgetRadio,
     IRComponents::C_WidgetScroll,
     IRComponents::C_WidgetSlider,
+    IRComponents::C_WidgetTable,
     IRComponents::C_WidgetTextInput,
     IRComponents::C_WidgetState,
     IRComponents::C_WidgetHotkey,

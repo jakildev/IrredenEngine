@@ -1210,7 +1210,7 @@ std::vector<std::uint8_t> widgetV1Image(WidgetKind kind) {
 
 TEST(SaveSerializers, WidgetV1MigrationTakesEachKindsBuilderCover) {
     ASSERT_EQ(IRWorld::SaveMigration<C_Widget>::migrators().size(), 2u);
-    for (int raw = 0; raw <= static_cast<int>(WidgetKind::IMAGE); ++raw) {
+    for (int raw = 0; raw <= static_cast<int>(WidgetKind::TABLE); ++raw) {
         const WidgetKind kind = static_cast<WidgetKind>(raw);
         const IRAsset::Result<C_Widget> restored = migrate<C_Widget>(1u, widgetV1Image(kind));
         ASSERT_TRUE(restored.ok()) << restored.status_.message_;
@@ -1657,6 +1657,52 @@ TEST(SaveSerializers, SavingAWidgetImageWithAShortTexelArrayAsserts) {
     EXPECT_NO_THROW(IRWorld::SaveSerialize<C_WidgetImage>::write(consistent, image));
 }
 #endif
+
+TEST(SaveSerializers, WidgetTableRoundTripsItsContentAndLeavesTheLayoutUnbuilt) {
+    C_WidgetTable table{};
+    table.header_ = {"MODE", "HOLD"};
+    table.rows_ = {{"1", "play"}, {}, {"3", "", "extra"}}; // an empty row, an empty cell
+    table.selectedRow_ = 2;
+    table.selectable_ = true;
+    table.scrollOffset_ = 1;
+    table.revealRow_ = 2;
+    table.gapChars_ = 3;
+    table.minLastColumnChars_ = 5;
+    table.stackedIndentChars_ = 4;
+    table.columnChars_ = {6, 0};
+    table.columnMaxChars_ = {0, 30};
+    table.linePadding_ = 1;
+    table.textSize_ = IRRender::TextSize::SMALL;
+    table.revision_ = 7;
+    table.built_.revision_ = 7;
+    table.built_.styleEpoch_ = 3;
+    table.built_.width_ = 200;
+    table.built_.headerLines_ = 1;
+
+    const C_WidgetTable restored = roundTrip(table);
+
+    EXPECT_EQ(restored.header_, table.header_);
+    EXPECT_EQ(restored.rows_, table.rows_);
+    EXPECT_EQ(restored.selectedRow_, 2);
+    EXPECT_TRUE(restored.selectable_);
+    EXPECT_EQ(restored.scrollOffset_, 1);
+    EXPECT_EQ(restored.revealRow_, 2);
+    EXPECT_EQ(restored.gapChars_, 3);
+    EXPECT_EQ(restored.minLastColumnChars_, 5);
+    EXPECT_EQ(restored.stackedIndentChars_, 4);
+    EXPECT_EQ(restored.columnChars_, table.columnChars_);
+    EXPECT_EQ(restored.columnMaxChars_, table.columnMaxChars_);
+    EXPECT_EQ(restored.linePadding_, 1);
+    EXPECT_EQ(restored.textSize_, IRRender::TextSize::SMALL);
+    // The layout is derived: a restored table holds none, at a revision no
+    // layout was made at, so the renderer lays it out.
+    EXPECT_NE(restored.built_.revision_, restored.revision_);
+    EXPECT_EQ(restored.built_.styleEpoch_, 0u);
+    EXPECT_EQ(restored.built_.width_, -1);
+    EXPECT_EQ(restored.built_.headerLines_, 0);
+    EXPECT_TRUE(restored.built_.layout_.lines_.empty());
+    expectConsumesAllBytes(table);
+}
 
 TEST(SaveSerializers, WidgetListRoundTrips) {
     C_WidgetList list{};

@@ -88,6 +88,21 @@ function IRGui.makePanel(...) end
 
 function IRGui.makeSlider(...) end
 
+--- `IRGui.makeTable(x, y, w, h, table, size?) -> id`: a drawn table widget.
+---
+--- `table` is `{ header = { ... }?, rows = { { ... }, ... }, selectable =?,
+--- selected =?, columnChars = { ... }?, columnMaxChars = { ... }?, gapChars =?,
+--- minLastColumnChars =? }`, every cell a string. The header row stays in place
+--- while the rows scroll by text lines under the mouse wheel. A cell wider than
+--- its column wraps inside it. Column measures are in characters of the
+--- table's own text; a column is laid out as `IRText.layoutTable` lays it out.
+---
+--- `selectable = true` lets a click select a row; `selected` is the row selected
+--- at first, counted from 1, 0 for none. Read it with `IRGui.tableSelected`, set
+--- it with `IRGui.setTableSelected`, and replace the content with
+--- `IRGui.setTableRows` / `IRGui.setTableHeader`.
+function IRGui.makeTable(...) end
+
 function IRGui.makeTextInput(...) end
 
 function IRGui.numberFieldValue(...) end
@@ -126,11 +141,19 @@ function IRGui.setSceneHelp(...) end
 
 function IRGui.setSliderValue(...) end
 
+function IRGui.setTableHeader(...) end
+
+function IRGui.setTableRows(...) end
+
+function IRGui.setTableSelected(...) end
+
 function IRGui.setTextInputValue(...) end
 
 function IRGui.setVisible(...) end
 
 function IRGui.sliderValue(...) end
+
+function IRGui.tableSelected(...) end
 
 function IRGui.textInputValue(...) end
 

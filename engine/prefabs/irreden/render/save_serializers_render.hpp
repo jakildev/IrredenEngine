@@ -26,6 +26,7 @@
 #include <irreden/render/components/component_widget.hpp>
 #include <irreden/render/components/component_widget_hotkey.hpp>
 #include <irreden/render/components/component_widget_image.hpp>
+#include <irreden/render/components/component_widget_table.hpp>
 #include <irreden/render/widget_hotkeys.hpp>
 #include <irreden/world/save_serialize.hpp>
 #include <irreden/world/save_serialize_common.hpp>
@@ -1063,7 +1064,7 @@ template <> struct SaveMigration<IRComponents::C_WidgetState> {
 
 template <> struct SaveSerialize<IRComponents::C_Widget> {
     static void write(IRAsset::BinaryWriter &w, const IRComponents::C_Widget &value) {
-        detail::writeEnumByte(w, value.kind_, IRComponents::WidgetKind::IMAGE, "C_Widget kind");
+        detail::writeEnumByte(w, value.kind_, IRComponents::WidgetKind::TABLE, "C_Widget kind");
         IRMath::BinaryIO::writeIVec2(w, value.size_);
         w.writeU8(value.disabled_ ? 1 : 0);
         w.writeU8(value.coversBelow_ ? 1 : 0);
@@ -1075,7 +1076,7 @@ template <> struct SaveSerialize<IRComponents::C_Widget> {
         using Res = IRAsset::Result<IRComponents::C_Widget>;
         IRComponents::C_Widget value{};
         IR_SAVE_READ_STATUS(
-            detail::readEnumByte(r, IRComponents::WidgetKind::IMAGE, "C_Widget kind", value.kind_)
+            detail::readEnumByte(r, IRComponents::WidgetKind::TABLE, "C_Widget kind", value.kind_)
         );
         IR_SAVE_READ(value.size_, IRMath::BinaryIO::readIVec2(r));
         IR_SAVE_READ_BOOL(value.disabled_, r.readU8());
@@ -1111,12 +1112,12 @@ template <> struct SaveMigration<IRComponents::C_Widget> {
                  }
                  // The current reader's kind check, so a migrated row saves
                  // back without tripping the writer's assert.
-                 if (!detail::enumInRange(old.kind_, IRComponents::WidgetKind::IMAGE)) {
+                 if (!detail::enumInRange(old.kind_, IRComponents::WidgetKind::TABLE)) {
                      return Res::error(
                          IRAsset::BinaryIOError::UnknownTag,
                          "C_Widget: version 1 kind " + std::to_string(static_cast<int>(old.kind_)) +
                              " is outside [0, " +
-                             std::to_string(static_cast<int>(IRComponents::WidgetKind::IMAGE)) + "]"
+                             std::to_string(static_cast<int>(IRComponents::WidgetKind::TABLE)) + "]"
                      );
                  }
                  IRComponents::C_Widget value{};
@@ -1602,6 +1603,64 @@ template <> struct SaveMigration<IRComponents::C_WidgetNumberField> {
             {1u, SaveSerialize<IRComponents::C_WidgetNumberField>::readV1},
             {2u, SaveSerialize<IRComponents::C_WidgetNumberField>::readV2},
         };
+    }
+};
+
+// The content, the options and the view are saved. The layout (`built_`) and
+// the revision are not: a restored table differs from every built input, so
+// WIDGET_RENDER_TABLE lays it out on the first frame it is drawn.
+template <> struct SaveSerialize<IRComponents::C_WidgetTable> {
+    static void write(IRAsset::BinaryWriter &w, const IRComponents::C_WidgetTable &value) {
+        detail::writeStringVector(w, value.header_);
+        w.writeU32(static_cast<std::uint32_t>(value.rows_.size()));
+        for (const std::vector<std::string> &row : value.rows_) {
+            detail::writeStringVector(w, row);
+        }
+        w.writeI32(value.selectedRow_);
+        w.writeU8(value.selectable_ ? 1 : 0);
+        w.writeI32(value.scrollOffset_);
+        w.writeI32(value.revealRow_);
+        w.writeI32(value.gapChars_);
+        w.writeI32(value.minLastColumnChars_);
+        w.writeI32(value.stackedIndentChars_);
+        detail::writeTrivialVector(w, value.columnChars_);
+        detail::writeTrivialVector(w, value.columnMaxChars_);
+        w.writeI32(value.linePadding_);
+        detail::writeTextSize(w, value.textSize_, "C_WidgetTable text size");
+        detail::writeWidgetFont(w, value.font_, "C_WidgetTable font");
+    }
+
+    static IRAsset::Result<IRComponents::C_WidgetTable> read(IRAsset::BinaryReader &r) {
+        return detail::readWithWidgetFont<IRComponents::C_WidgetTable>(
+            r,
+            &readBeforeFont,
+            "C_WidgetTable font"
+        );
+    }
+
+    static IRAsset::Result<IRComponents::C_WidgetTable> readBeforeFont(IRAsset::BinaryReader &r) {
+        using Res = IRAsset::Result<IRComponents::C_WidgetTable>;
+        IRComponents::C_WidgetTable value{};
+        IR_SAVE_READ_STATUS(detail::readStringVector(r, value.header_));
+        std::uint32_t rowCount = 0;
+        IR_SAVE_READ(rowCount, r.readU32());
+        for (std::uint32_t row = 0; row < rowCount; ++row) {
+            std::vector<std::string> cells;
+            IR_SAVE_READ_STATUS(detail::readStringVector(r, cells));
+            value.rows_.push_back(std::move(cells));
+        }
+        IR_SAVE_READ(value.selectedRow_, r.readI32());
+        IR_SAVE_READ_BOOL(value.selectable_, r.readU8());
+        IR_SAVE_READ(value.scrollOffset_, r.readI32());
+        IR_SAVE_READ(value.revealRow_, r.readI32());
+        IR_SAVE_READ(value.gapChars_, r.readI32());
+        IR_SAVE_READ(value.minLastColumnChars_, r.readI32());
+        IR_SAVE_READ(value.stackedIndentChars_, r.readI32());
+        IR_SAVE_READ_STATUS(detail::readTrivialVector(r, value.columnChars_));
+        IR_SAVE_READ_STATUS(detail::readTrivialVector(r, value.columnMaxChars_));
+        IR_SAVE_READ(value.linePadding_, r.readI32());
+        IR_SAVE_READ_STATUS(detail::readTextSize(r, "C_WidgetTable text size", value.textSize_));
+        return Res::success(std::move(value));
     }
 };
 

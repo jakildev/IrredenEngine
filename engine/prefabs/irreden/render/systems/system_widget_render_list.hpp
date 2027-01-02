@@ -22,8 +22,6 @@ namespace IRSystem {
 // persistent listRowSelected_ tint. A list whose items overflow the view also
 // paints a position thumb on its right edge; the thumb is not a hit target.
 template <> struct System<WIDGET_RENDER_LIST> {
-    static constexpr int kThumbWidth = 3;
-
     IRPrefab::Widget::detail::GuiPainter painter_;
 
     void beginTick() {
@@ -92,27 +90,14 @@ template <> struct System<WIDGET_RENDER_LIST> {
             );
         }
 
-        const IRComponents::C_WidgetList::ThumbSpan thumb =
-            list.thumbSpan(widget.size_.y, theme.scrollThumbMinExtent_);
-        if (thumb.height_ > 0) {
-            const int thumbWidth = IRMath::min(kThumbWidth, widget.size_.x);
-            const IRMath::ivec2 trackPos(
-                guiPos.pos_.x + widget.size_.x - theme.borderThickness_ - thumbWidth,
-                guiPos.pos_.y
-            );
-            painter_.fillOpaque(
-                trackPos,
-                IRMath::ivec2(thumbWidth, widget.size_.y),
-                theme.scrollTrack_,
-                IRRender::kWidgetBorderDistance
-            );
-            painter_.fillOpaque(
-                IRMath::ivec2(trackPos.x, trackPos.y + thumb.offsetY_),
-                IRMath::ivec2(thumbWidth, thumb.height_),
-                theme.scrollThumb_,
-                IRRender::kWidgetBorderDistance
-            );
-        }
+        IRPrefab::Widget::detail::paintPositionThumb(
+            painter_,
+            guiPos.pos_,
+            widget.size_,
+            0,
+            widget.size_.y,
+            list.thumbSpan(widget.size_.y, theme.scrollThumbMinExtent_)
+        );
 
         painter_.border(
             guiPos.pos_,

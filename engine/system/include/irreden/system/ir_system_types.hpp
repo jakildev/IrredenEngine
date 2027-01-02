@@ -303,6 +303,7 @@ enum SystemEvent {
     X(WIDGET_APPLY_TEXT_INPUT)                                                                     \
     X(WIDGET_APPLY_NUMBER_FIELD)                                                                   \
     X(WIDGET_APPLY_SCROLL)                                                                         \
+    X(WIDGET_APPLY_TABLE)                                                                          \
     X(WIDGET_RENDER_PANEL)                                                                         \
     X(WIDGET_RENDER_LABEL)                                                                         \
     X(WIDGET_RENDER_BUTTON)                                                                        \
@@ -316,6 +317,7 @@ enum SystemEvent {
     X(WIDGET_RENDER_SCROLL)                                                                        \
     X(WIDGET_RENDER_COLOR_SWATCH)                                                                  \
     X(WIDGET_RENDER_IMAGE)                                                                         \
+    X(WIDGET_RENDER_TABLE)                                                                         \
     /* Layout system (F-0.2) */                                                                    \
     X(LAYOUT_COMPUTE)                                                                              \
     X(WIDGET_INPUT_SPLITTER)                                                                       \

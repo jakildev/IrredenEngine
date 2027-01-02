@@ -16,6 +16,16 @@
 //   local row    = IRGui.listSelected(list)          -- 1-based, 0 = none
 //   IRGui.setListSelected(list, row)                 -- 0 clears; reveals a changed row
 //   IRGui.setListItems(list, items)                  -- keeps a still-valid selection
+//   local tbl    = IRGui.makeTable(x, y, w, h, {
+//       header = { ... }, rows = { { ... }, ... },   -- every cell a string
+//       selectable = false, selected = 0,            -- a click selects a row
+//       columnChars = { ... }, columnMaxChars = { ... },   -- per column, in characters
+//       gapChars = 2, minLastColumnChars = 8,
+//   }, size?)                                        -- every key but rows optional
+//   local row    = IRGui.tableSelected(tbl)          -- 1-based, 0 = none
+//   IRGui.setTableSelected(tbl, row)                 -- 0 clears; reveals a changed row
+//   IRGui.setTableRows(tbl, rows)                    -- keeps a still-valid selection
+//   IRGui.setTableHeader(tbl, header)
 //   local value  = IRGui.numberFieldValue(number)
 //   IRGui.setNumberFieldValue(number, value)
 //   IRGui.focus(textInput)                            -- keyboard focus, next INPUT frame
@@ -234,6 +244,16 @@ inline constexpr std::array<std::string_view, 4> kHitRegionOptionKeys{
 };
 inline constexpr std::array<std::string_view, 3> kHotkeyOptionKeys{"key", "mods", "hint"};
 inline constexpr std::array<std::string_view, 2> kColorSwatchOptionKeys{"selected", "onClick"};
+inline constexpr std::array<std::string_view, 8> kTableOptionKeys{
+    "header",
+    "rows",
+    "selectable",
+    "selected",
+    "columnChars",
+    "columnMaxChars",
+    "gapChars",
+    "minLastColumnChars",
+};
 
 // @p imageBase confines every `makeImage` / `setImagePath` path; it is
 // canonicalized once here, and a base that cannot be resolved throws.
@@ -788,6 +808,73 @@ inline void bindWidgets(
         IRPrefab::Widget::setListItems(
             static_cast<IREntity::EntityId>(id),
             stringList(items, "IRGui.setListItems")
+        );
+    };
+
+    // A cell wider than its column wraps inside it; the wheel scrolls a
+    // hovered table by text lines under its header.
+    gui["makeTable"] =
+        [](int x, int y, int w, int h, sol::object options, sol::object size) -> lua_Integer {
+        constexpr const char *kCaller = "IRGui.makeTable";
+        // Parsed before the entity exists, so a malformed call creates nothing.
+        if (options.get_type() != sol::type::table) {
+            throw sol::error{std::string(kCaller) + ": the table must be a Lua table"};
+        }
+        const sol::table table = options.as<sol::table>();
+        rejectUnknownKeys(table, kTableOptionKeys, kCaller);
+        const LuaWidgetText widgetText = widgetTextFromLua(size, kCaller);
+
+        IRComponents::C_WidgetTable data;
+        data.header_ = textTableCells(table["header"], kCaller, "header");
+        data.rows_ = textTableRows(table["rows"], kCaller);
+        const sol::object selectable = table["selectable"];
+        if (selectable.valid() && selectable.get_type() != sol::type::lua_nil) {
+            if (selectable.get_type() != sol::type::boolean) {
+                throw sol::error{std::string(kCaller) + ": selectable must be a boolean"};
+            }
+            data.selectable_ = selectable.as<bool>();
+        }
+        data.selectedRow_ =
+            integerOption(table, "selected", 0, 0, static_cast<int>(data.rows_.size()), kCaller) -
+            1;
+        data.columnChars_ = textTableWidths(table, "columnChars", kCaller);
+        data.columnMaxChars_ = textTableWidths(table, "columnMaxChars", kCaller);
+        data.gapChars_ =
+            integerOption(table, "gapChars", data.gapChars_, 0, kTextTableMaxWidth, kCaller);
+        data.minLastColumnChars_ = integerOption(
+            table,
+            "minLastColumnChars",
+            data.minLastColumnChars_,
+            0,
+            kTextTableMaxWidth,
+            kCaller
+        );
+        data.textSize_ = widgetText.size_;
+        data.font_ = widgetText.font_;
+        return static_cast<lua_Integer>(
+            IRPrefab::Widget::makeTable(IRMath::ivec2(x, y), IRMath::ivec2(w, h), std::move(data))
+        );
+    };
+    gui["tableSelected"] = [](lua_Integer id) -> int {
+        requireWidget<IRComponents::C_WidgetTable>(id, "IRGui.tableSelected", "table");
+        return IRPrefab::Widget::tableSelectedRow(static_cast<IREntity::EntityId>(id)) + 1;
+    };
+    gui["setTableSelected"] = [](lua_Integer id, int row) {
+        requireWidget<IRComponents::C_WidgetTable>(id, "IRGui.setTableSelected", "table");
+        IRPrefab::Widget::setTableSelectedRow(static_cast<IREntity::EntityId>(id), row - 1);
+    };
+    gui["setTableRows"] = [](lua_Integer id, sol::object rows) {
+        requireWidget<IRComponents::C_WidgetTable>(id, "IRGui.setTableRows", "table");
+        IRPrefab::Widget::setTableRows(
+            static_cast<IREntity::EntityId>(id),
+            textTableRows(rows, "IRGui.setTableRows")
+        );
+    };
+    gui["setTableHeader"] = [](lua_Integer id, sol::object header) {
+        requireWidget<IRComponents::C_WidgetTable>(id, "IRGui.setTableHeader", "table");
+        IRPrefab::Widget::setTableHeader(
+            static_cast<IREntity::EntityId>(id),
+            textTableCells(header, "IRGui.setTableHeader", "header")
         );
     };
 

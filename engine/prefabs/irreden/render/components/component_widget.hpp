@@ -40,6 +40,8 @@ enum class WidgetKind : int {
     NUMBER_FIELD = 12,
     // A PNG box-filtered into the widget's trixel rect; data on C_WidgetImage.
     IMAGE = 13,
+    // Text cells in columns under a header row; data on C_WidgetTable.
+    TABLE = 14,
 };
 
 // Z-order bias WIDGET_APPLY_DROPDOWN adds to a dropdown for as long as it is
@@ -201,6 +203,28 @@ struct C_WidgetCheckbox {
     WidgetFont font_{};
 };
 
+// A passive scroll-position thumb along a track, in GUI-canvas trixels below
+// the track's top. `height_` is zero when everything fits the view.
+struct WidgetThumbSpan {
+    int offsetY_ = 0;
+    int height_ = 0;
+
+    /// The thumb of a view showing `visible` of `count` rows from row `top`,
+    /// on a track `trackHeight` tall. Its height is the visible fraction of
+    /// the content, floored at `minHeight` and capped at the track.
+    static WidgetThumbSpan of(int trackHeight, int visible, int count, int top, int minHeight) {
+        if (trackHeight <= 0 || visible <= 0 || count <= visible) {
+            return {};
+        }
+        const int height = IRMath::clamp(
+            trackHeight * visible / count,
+            IRMath::clamp(minHeight, 1, trackHeight),
+            trackHeight
+        );
+        return {(trackHeight - height) * top / (count - visible), height};
+    }
+};
+
 // LIST — vertical selectable item list that scrolls by whole rows.
 // `scrollOffset_` is the requested index of the topmost visible item. It may
 // be stale: `items_` can shrink under it at any point in a frame, so every
@@ -214,12 +238,7 @@ struct C_WidgetList {
     IRRender::TextSize textSize_ = IRRender::TextSize::LARGE;
     WidgetFont font_{};
 
-    /// Passive position thumb, in GUI-canvas trixels below the widget's top
-    /// edge. `height_` is zero when every item fits the view.
-    struct ThumbSpan {
-        int offsetY_ = 0;
-        int height_ = 0;
-    };
+    using ThumbSpan = WidgetThumbSpan;
 
     // --- Scroll geometry --------------------------------------------------
     //
@@ -299,18 +318,13 @@ struct C_WidgetList {
     /// the visible fraction of the content, floored at @p minHeight and capped
     /// at the view.
     ThumbSpan thumbSpan(int viewHeight, int minHeight) const {
-        const int rows = visibleRows(viewHeight);
-        const int count = static_cast<int>(items_.size());
-        if (rows == 0 || count <= rows) {
-            return {};
-        }
-        const int height = IRMath::clamp(
-            viewHeight * rows / count,
-            IRMath::clamp(minHeight, 1, viewHeight),
-            viewHeight
+        return WidgetThumbSpan::of(
+            viewHeight,
+            visibleRows(viewHeight),
+            static_cast<int>(items_.size()),
+            topIndex(viewHeight),
+            minHeight
         );
-        const int offsetY = (viewHeight - height) * topIndex(viewHeight) / (count - rows);
-        return {offsetY, height};
     }
 };
 

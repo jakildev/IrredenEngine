@@ -85,6 +85,17 @@ IREntity::EntityId g_radioHigh = IREntity::kNullEntity;
 IREntity::EntityId g_textInput = IREntity::kNullEntity;
 IREntity::EntityId g_scroll = IREntity::kNullEntity;
 
+// The table sits in the free space under the right column. Its rows overflow
+// the view and its second row wraps, so one capture shows the header band, the
+// column alignment, a wrapped cell and the position thumb.
+constexpr IRMath::ivec2 kTablePos(316, 338);
+constexpr IRMath::ivec2 kTableSize(286, 106);
+// A point on a body row, in GUI trixels. The GUI canvas is two screen pixels
+// wide per trixel and one tall, which is how the scripted click reaches it.
+constexpr IRMath::ivec2 kTableClickGui(kTablePos.x + 60, kTablePos.y + 60);
+constexpr IRMath::ivec2 kTableClickScreen(kTableClickGui.x * 2, kTableClickGui.y);
+IREntity::EntityId g_table = IREntity::kNullEntity;
+
 // Image widgets. The probe PNG's quadrants are 1-px patterns whose box-filter
 // averages differ from any single source pixel, which is what
 // scripts/render-image-widget-metric.py samples; its geometry defaults mirror
@@ -149,6 +160,16 @@ constexpr IRVideo::GuiInputEvent kCancelledEvents[] = {
     {12, IRVideo::GuiInputEvent::Type::RELEASE, {}, {}, IRInput::kKeyButtonEscape},
 };
 
+constexpr IRVideo::GuiInputEvent kTableEvents[] = {
+    {0, IRVideo::GuiInputEvent::Type::MOVE, kTableClickScreen},
+    {1, IRVideo::GuiInputEvent::Type::SCROLL, kTableClickScreen, IRMath::vec2(0.0f, -1.0f)},
+    {2, IRVideo::GuiInputEvent::Type::SCROLL, kTableClickScreen, IRMath::vec2(0.0f, -1.0f)},
+    {4, IRVideo::GuiInputEvent::Type::PRESS, kTableClickScreen, {}, IRInput::kMouseButtonLeft},
+    {5, IRVideo::GuiInputEvent::Type::RELEASE, kTableClickScreen, {}, IRInput::kMouseButtonLeft},
+};
+// Each wheel event scrolls one text line.
+constexpr int kTableWheelLines = 2;
+
 constexpr IRVideo::GuiTestShot kShots[] = {
     {{1.0f, IRMath::vec2(0.0f), 0.0f, "default_view"}, nullptr, 0},
     {{1.0f, IRMath::vec2(0.0f), 0.0f, "widgets_after_settle"}, nullptr, 0},
@@ -162,6 +183,9 @@ constexpr IRVideo::GuiTestShot kShots[] = {
     {{1.0f, IRMath::vec2(0.0f), 0.0f, "number_field_cancelled"},
      kCancelledEvents,
      static_cast<int>(std::size(kCancelledEvents))},
+    {{1.0f, IRMath::vec2(0.0f), 0.0f, "table_row_selected"},
+     kTableEvents,
+     static_cast<int>(std::size(kTableEvents))},
 };
 
 struct ExpectedState {
@@ -240,6 +264,29 @@ bool missingImageDrawsPlaceholder(const void *, std::string &actual) {
     return mismatches == 0;
 }
 
+// The wheel moved the rows under the header by whole lines, and the click
+// selected the row drawn under the cursor after that scroll.
+bool tableScrolledAndSelected(const void *, std::string &actual) {
+    const auto &table = IREntity::getComponent<IRComponents::C_WidgetTable>(g_table);
+    const int rowUnderClick =
+        table.rowAtOffsetY(kTableSize.y, static_cast<float>(kTableClickGui.y - kTablePos.y));
+    const int selected = IRPrefab::Widget::tableSelectedRow(g_table);
+    actual = "header_lines=" + std::to_string(table.built_.headerLines_) +
+             " body_lines=" + std::to_string(table.bodyLines()) +
+             " visible_lines=" + std::to_string(table.visibleBodyLines(kTableSize.y)) +
+             " scroll=" + std::to_string(table.scrollOffset_) +
+             " selected=" + std::to_string(selected) +
+             " row_under_click=" + std::to_string(rowUnderClick);
+    return table.built_.headerLines_ == 1 &&
+           table.bodyLines() > table.visibleBodyLines(kTableSize.y) &&
+           table.scrollOffset_ == kTableWheelLines && rowUnderClick >= kTableWheelLines &&
+           selected == rowUnderClick;
+}
+
+const IRPrefab::GuiTest::Assertion kTableAssertions[] = {
+    IRPrefab::GuiTest::predicate(&tableScrolledAndSelected, nullptr, "table_row_selected"),
+};
+
 const IRPrefab::GuiTest::Assertion kIdleAssertions[] = {
     IRPrefab::GuiTest::predicate(&imageLoaded, nullptr, "image_loaded"),
     IRPrefab::GuiTest::predicate(&missingImageErrorNamesPath, nullptr, "missing_error_names_path"),
@@ -263,6 +310,9 @@ void onGuiAssertFrame(int shotIndex, bool isCaptureFrame) {
     } else if (shotIndex == 5) {
         assertions = kCancelledAssertions;
         count = static_cast<int>(std::size(kCancelledAssertions));
+    } else if (shotIndex == 6) {
+        assertions = kTableAssertions;
+        count = static_cast<int>(std::size(kTableAssertions));
     }
     IRPrefab::GuiTest::onFrame(
         g_guiLatch,
@@ -328,7 +378,8 @@ void initSystems() {
              IRComponents::WidgetKind::RADIO,
              IRComponents::WidgetKind::TEXT_INPUT,
              IRComponents::WidgetKind::NUMBER_FIELD,
-             IRComponents::WidgetKind::SCROLL}
+             IRComponents::WidgetKind::SCROLL,
+             IRComponents::WidgetKind::TABLE}
         )
     );
     inputPipeline.splice(inputPipeline.end(), Presentation::inputSystems(kPresentationOptions));
@@ -429,6 +480,7 @@ void initSystems() {
          IRComponents::WidgetKind::TEXT_INPUT,
          IRComponents::WidgetKind::NUMBER_FIELD,
          IRComponents::WidgetKind::SCROLL,
+         IRComponents::WidgetKind::TABLE,
          IRComponents::WidgetKind::DROPDOWN}
     );
     widgetRenderSystems.insert(
@@ -626,6 +678,29 @@ void initEntities() {
         /*initialScroll*/ 200
     );
 
+    IRPrefab::Widget::makeLabel(IRWidgetsDemo::kTablePos - ivec2(0, 20), "TABLE");
+    IRComponents::C_WidgetTable table;
+    table.header_ = {"KIND", "INPUT", "NOTES"};
+    table.rows_ = {
+        {"BUTTON", "click", "Fires once on release."},
+        {"SLIDER",
+         "drag, wheel",
+         "Shift drags at a tenth of the speed. Ctrl snaps to whole steps."},
+        {"CHECKBOX", "click, Space", "Toggles."},
+        {"LIST", "click, wheel", "Scrolls by whole rows."},
+        {"DROPDOWN", "click, type", "Typing filters the items."},
+        {"RADIO", "click, Space", "One of a group."},
+        {"TEXT INPUT", "type", "Edits while focused."},
+        {"NUMBER FIELD", "type, Enter", "Escape cancels the edit."},
+        {"TABLE", "click, wheel", "Scrolls by text lines under its header."},
+    };
+    table.selectable_ = true;
+    IRWidgetsDemo::g_table = IRPrefab::Widget::makeTable(
+        IRWidgetsDemo::kTablePos,
+        IRWidgetsDemo::kTableSize,
+        std::move(table)
+    );
+
     IRPrefab::Widget::makeLabel(IRWidgetsDemo::kImagePos - ivec2(0, 20), "IMAGE");
     IRPrefab::Widget::makeLabel(IRWidgetsDemo::kImageMissingPos - ivec2(0, 20), "MISSING");
     IRWidgetsDemo::g_image = IRPrefab::Widget::makeImage(
@@ -660,6 +735,7 @@ void initEntities() {
     HoverHelp::set(IRWidgetsDemo::g_checkboxWireframe, "Toggle the example wireframe setting.");
     HoverHelp::set(IRWidgetsDemo::g_list, "Choose a color row to change the list selection.");
     HoverHelp::set(IRWidgetsDemo::g_dropdown, "Open the dropdown to choose a difficulty.");
+    HoverHelp::set(IRWidgetsDemo::g_table, "Click a row to select it. Wheel: scroll the rows.");
     HoverHelp::set(IRWidgetsDemo::g_radioLow, "Select low quality.");
     HoverHelp::set(IRWidgetsDemo::g_radioMed, "Select medium quality.");
     HoverHelp::set(IRWidgetsDemo::g_radioHigh, "Select high quality.");
