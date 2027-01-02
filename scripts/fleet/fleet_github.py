@@ -15,11 +15,17 @@ and every shell caller reaches the same resolver through the
      user stub: executed unchanged, never counted.
 
 Accounting records command attempts, not API points: one metadata-only
-event per counted launch (UTC time, actor, runtime, route, access). An event
+event per counted attempt (UTC time, actor, runtime, route, access, identity,
+agent, paginated). `identity` is the GitHub quota it runs on (`user` or `app`),
+`agent` the basename of the assigned worktree or `none`, and `paginated` marks
+`gh api --paginate`. An attempt is no measure of requests: the event is written
+before the launch, one command may make many requests, and gh reports its pages
+only through GH_DEBUG, which prints response bodies. An event
 never carries argv, repository, issue, URL, body, token, or output. Events
 are one file each, written to a hidden temp name and renamed into
 `<event-root>/<YYYYMMDDTHH>/`, so concurrent writers share no file and a
-reader never sees a torn event.
+reader never sees a torn event. `attempts <quota-sample>` prints one line: what
+the limiter counted in the sample's window beside what this host recorded in it.
 
 Environment (set by fleet-up; absent = accounting off):
   FLEET_GH_ACCOUNTING   "1" enables counting
@@ -39,6 +45,7 @@ fleet-up):
 
 import datetime as dt
 import json
+import math
 import os
 import random
 import re
@@ -52,6 +59,7 @@ from urllib.parse import quote
 
 import fleet_gh_fallback
 import fleet_label_guard
+from fleet_github_identity import current_identity, reset_epoch
 
 ENV_ENABLED = "FLEET_GH_ACCOUNTING"
 ENV_REAL = "FLEET_GH_REAL"
@@ -81,18 +89,22 @@ PRUNE_ONE_IN = 256
 BUCKETS = ("graphql_read", "graphql_write", "graphql_api", "rest", "other")
 
 # `gh pr|issue <verb>`: GraphQL-backed commands, split by whether they mutate.
-GRAPHQL_READ_VERBS = frozenset({"view", "list", "status", "diff", "checks", "checkout"})
+GRAPHQL_READ_VERBS = frozenset({"view", "list", "ls", "status", "diff", "checks", "checkout"})
 GRAPHQL_WRITE_VERBS = frozenset({
-    "create", "edit", "comment", "close", "reopen", "merge", "ready", "review", "lock",
+    "create", "new", "edit", "comment", "close", "reopen", "merge", "ready", "review", "lock",
     "unlock", "delete", "transfer", "pin", "unpin", "develop", "revert", "update-branch",
 })
-# `gh api` flags that consume the next argument; the endpoint is the first
-# token that is neither a flag nor such a value.
-API_VALUE_FLAGS = frozenset({
-    "-X", "--method", "-H", "--header", "-f", "--raw-field", "-F", "--field", "--input",
-    "-q", "--jq", "-t", "--template", "--hostname", "--cache", "-p", "--preview",
-})
+# `gh run|workflow|cache <verb>`: REST-backed commands, split the same way.
+REST_VERBS = {
+    "run": (frozenset({"view", "list", "ls", "watch", "download"}),
+            frozenset({"cancel", "rerun", "delete"})),
+    "workflow": (frozenset({"view", "list", "ls"}), frozenset({"run", "enable", "disable"})),
+    "cache": (frozenset({"list", "ls"}), frozenset({"delete"})),
+}
 API_BODY_FLAGS = frozenset({"-f", "--raw-field", "-F", "--field", "--input"})
+
+# The length of GitHub's core quota window; a sample carries only its end.
+CORE_WINDOW_SECONDS = 3600
 
 _warned = set()
 
@@ -192,27 +204,35 @@ def resolve(override_var=None, env=None, skip_launcher=False):
 
 # --- Classification -----------------------------------------------------------
 
-def _api_endpoint_and_access(args):
-    endpoint, method, has_body, query_mutates = None, None, False, False
+def _take_word(args):
+    """(the next command word or "", the other tokens). gh looks for the word
+    before it knows which flags the command has, so up to there every flag
+    without a `=` takes the token after it."""
     i = 0
-    while i < len(args):
-        tok = args[i]
-        name, eq, value = tok.partition("=")
-        if tok.startswith("-") and name in API_VALUE_FLAGS:
-            if not eq:
-                i += 1
-                value = args[i] if i < len(args) else ""
-            if name in ("-X", "--method"):
-                method = value.upper()
-            if name in API_BODY_FLAGS:
-                has_body = True
-                if value.startswith("query=") and "mutation" in value:
-                    query_mutates = True
-        elif not tok.startswith("-") and endpoint is None:
-            endpoint = tok
-        i += 1
-    if endpoint == "graphql":
+    while i < len(args) and args[i] != "--":
+        token = args[i]
+        if not token.startswith("-"):
+            return token, args[:i] + args[i + 1:]
+        i += 2 if "=" not in token and (token.startswith("--") or len(token) == 2) else 1
+    return "", args
+
+
+def _api_route_and_access(args):
+    positionals, flags = fleet_label_guard.parse_flags(args, fleet_label_guard.API_VALUE_FLAGS)
+    endpoint, _ = fleet_label_guard.endpoint_route(positionals[0] if positionals else "")
+    method, has_body, query_mutates = None, False, False
+    for name, value in flags:
+        if name in ("-X", "--method"):
+            method = value.upper()
+        elif name in API_BODY_FLAGS:
+            has_body = True
+            if value.startswith("query=") and "mutation" in value:
+                query_mutates = True
+    if fleet_label_guard.is_graphql(endpoint):
         return "graphql_api", "write" if query_mutates else "read"
+    # `/search` has a quota of its own, apart from the core pool `rest` stands for.
+    if endpoint and endpoint[0].lower() == "search":
+        return "other", "unknown"
     if method is None:
         method = "POST" if has_body else "GET"
     return "rest", "read" if method in ("GET", "HEAD") else "write"
@@ -220,19 +240,30 @@ def _api_endpoint_and_access(args):
 
 def classify(args):
     """(route, access) for one `gh` argv tail; the argv itself is never kept."""
-    if not args:
-        return "other", "unknown"
-    head = args[0]
+    head, rest = _take_word(list(args))
+    if head == "api":
+        return _api_route_and_access(rest)
+    verb, _ = _take_word(rest)
     if head in ("pr", "issue"):
-        verb = args[1] if len(args) > 1 else ""
         if verb in GRAPHQL_READ_VERBS:
             return "graphql", "read"
         if verb in GRAPHQL_WRITE_VERBS:
             return "graphql", "write"
         return "other", "unknown"
-    if head == "api":
-        return _api_endpoint_and_access(args[1:])
+    if head in REST_VERBS:
+        for verbs, access in zip(REST_VERBS[head], ("read", "write")):
+            if verb in verbs:
+                return "rest", access
     return "other", "unknown"
+
+
+def paginates(args):
+    """Whether one `gh` argv tail asks `gh api` for every page."""
+    head, rest = _take_word(list(args))
+    return head == "api" and any(
+        name == "--paginate" and (value is None or value.lower() not in ("false", "f", "0"))
+        for name, value in fleet_label_guard.parse_flags(
+            rest, fleet_label_guard.API_VALUE_FLAGS)[1])
 
 
 def bucket(route, access):
@@ -247,6 +278,10 @@ def actor_of(env):
     return env.get(ENV_ACTOR) or env.get("FLEET_ROLE") or "unknown"
 
 
+def agent_of(env):
+    return os.path.basename((env.get("FLEET_ASSIGNED_WORKTREE") or "").rstrip("/\\")) or "none"
+
+
 def record(args, env=None, now=None):
     """Write one event for a counted attempt. Never raises: a failed write is
     reported once on stderr and the command still runs."""
@@ -256,13 +291,17 @@ def record(args, env=None, now=None):
         _warn_once("no-root", f"{ENV_ENABLED}=1 but {ENV_EVENT_ROOT} is unset; not counted")
         return None
     ts = time.time() if now is None else now
-    route, access = classify(list(args))
+    args = list(args)
+    route, access = classify(args)
     event = {
         "ts": dt.datetime.fromtimestamp(ts, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
         "actor": actor_of(env),
         "runtime": env.get("FLEET_RUNTIME") or "none",
         "route": route,
         "access": access,
+        "identity": current_identity(env),
+        "agent": agent_of(env),
+        "paginated": paginates(args),
     }
     hour_dir = Path(root) / time.strftime(HOUR_FORMAT, time.gmtime(ts))
     name = f"{int(ts * 1000)}-{os.getpid()}-{random.getrandbits(32):08x}.json"
@@ -311,22 +350,30 @@ def prune(root, now=None, retention_hours=RETENTION_HOURS):
     return removed
 
 
-def iter_events(root, since, until):
+def iter_events(root, since, until, strict=False):
     """Complete events with since <= ts < until (aware datetimes). Hidden temp
-    files, non-JSON, and malformed events are skipped."""
+    files, non-JSON, and malformed events are skipped. `strict` raises the
+    OSError of a read that would leave events out: any failure on the root, and
+    below it all but an entry that is gone or an hour that is no directory."""
     lo, hi = since.timestamp(), until.timestamp()
     try:
         entries = sorted(Path(root).iterdir())
     except OSError:
+        if strict:
+            raise
         return
     for entry in entries:
         start = _hour_start(entry.name)
-        if start is None or start + 3600 <= lo or start >= hi or not entry.is_dir():
+        if start is None or start + 3600 <= lo or start >= hi:
             continue
-        # A concurrent writer's prune() can remove the shard after the is_dir().
+        # A concurrent writer's prune() can remove the shard at any point here.
         try:
             paths = sorted(entry.iterdir())
+        except (FileNotFoundError, NotADirectoryError):
+            continue
         except OSError:
+            if strict:
+                raise
             continue
         for path in paths:
             if path.name.startswith(".") or not path.name.endswith(".json"):
@@ -334,7 +381,11 @@ def iter_events(root, since, until):
             try:
                 event = json.loads(path.read_text(encoding="utf-8"))
                 ts = dt.datetime.fromisoformat(event["ts"].replace("Z", "+00:00")).timestamp()
-            except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            except (FileNotFoundError, ValueError, KeyError, TypeError, AttributeError):
+                continue
+            except OSError:
+                if strict:
+                    raise
                 continue
             if lo <= ts < hi:
                 yield event
@@ -350,6 +401,70 @@ def summarize(events):
     for row in rows.values():
         row["total"] = sum(row[b] for b in BUCKETS)
     return rows
+
+
+def _number(value):
+    """`value` when it is a finite number, else None."""
+    return value if type(value) in (int, float) and math.isfinite(value) else None
+
+
+def _utc(epoch):
+    return dt.datetime.fromtimestamp(epoch, dt.timezone.utc)
+
+
+def _core_attempts(event_root, identity, since, until):
+    """What this host recorded on one identity's core quota, as text."""
+    no_accounting = "this host has no gh accounting"
+    if not event_root:
+        return no_accounting
+    try:
+        events = list(iter_events(event_root, since, until, strict=True))
+    except (FileNotFoundError, NotADirectoryError):
+        return no_accounting
+    except OSError as exc:
+        return f"the gh command attempts are unavailable (unreadable accounting: {exc.strerror})"
+    total = paging = unidentified = 0
+    by_source = {}
+    for event in events:
+        if bucket(event.get("route"), event.get("access")) != "rest":
+            continue
+        if event.get("identity") not in ("user", "app"):
+            unidentified += 1
+            continue
+        if event["identity"] != identity:
+            continue
+        total += 1
+        paging += event.get("paginated") is True
+        agent = event.get("agent") or "none"
+        source = f"worktree {agent}" if agent != "none" else f"actor {event.get('actor')}"
+        by_source[source] = by_source.get(source, 0) + 1
+    text = (f"this host recorded {total} gh command attempts "
+            "(one attempt can be zero, one or many requests)")
+    if total:
+        source, most = min(by_source.items(), key=lambda item: (-item[1], item[0]))
+        text += f", {paging} of them paging, most from {source} ({most})"
+    if unidentified:
+        text += f"; {unidentified} more carry no identity"
+    return text
+
+
+def describe_core_window(sample, event_root):
+    """One line on a core quota sample: the requests the limiter counted in its
+    window, and the command attempts recorded here between that window's start
+    and the sample. The two are different units and are never compared."""
+    if not isinstance(sample, dict) or sample.get("rateLimitType") != "github_core" \
+            or sample.get("identity") not in ("user", "app"):
+        return "the reading that closed the gate is unavailable"
+    limit, remaining = _number(sample.get("limit")), _number(sample.get("remaining"))
+    counted = ("the limiter's request count is unavailable" if limit is None or remaining is None
+               else f"the limiter counted {int(limit - remaining)} of {int(limit)} requests")
+    reset = _number(reset_epoch(sample.get("resetsAt")))
+    observed = _number(sample.get("observed_at"))
+    if reset is None or observed is None or reset - CORE_WINDOW_SECONDS >= observed:
+        return f"{counted}; the gh command attempts are unavailable (no usable window)"
+    since, until = _utc(reset - CORE_WINDOW_SECONDS), _utc(observed)
+    attempts = _core_attempts(event_root, sample["identity"], since, until)
+    return f"{since:%Y-%m-%dT%H:%M:%SZ} to {until:%Y-%m-%dT%H:%M:%SZ}: {counted}; {attempts}"
 
 
 # --- Launch helpers -------------------------------------------------------------
@@ -568,7 +683,15 @@ def launch(args, env=None):
 def main(argv_in):
     if len(argv_in) >= 2 and argv_in[1] == "launch":
         return launch(argv_in[2:])
-    print("usage: fleet_github.py launch <gh args...>", file=sys.stderr)
+    if len(argv_in) == 3 and argv_in[1] == "attempts":
+        try:
+            sample = json.loads(argv_in[2])
+        except ValueError:
+            sample = None
+        print(describe_core_window(sample, os.environ.get(ENV_EVENT_ROOT)))
+        return 0
+    print("usage: fleet_github.py launch <gh args...>\n"
+          "       fleet_github.py attempts <core quota sample, as JSON>", file=sys.stderr)
     return 2
 
 

@@ -2510,6 +2510,10 @@ pane_in_rate_limit_cooldown() {
 # a model-less claude: a Fable-only weekly wall holds Fable launches, not the
 # account.
 #
+# With FLEET_USAGE_HANDOVER=1, the shared scope prints a second line when the
+# core pool is at its threshold: the sample it judged, as JSON. The scout
+# replaces the sample file at any time, so nothing else can name that reading.
+#
 # Inlined python3 so we get JSON parsing + ISO-8601 timestamp math
 # without adding a shell dep. Same pattern rearm_periodic_meta_triggers
 # uses below. fleet-gate-status mirrors the tables; change both.
@@ -2662,10 +2666,14 @@ def threshold_for(rate_limit_type):
 scope = os.environ.get("FLEET_USAGE_RUNTIME", "all")
 if scope in ("shared", "daemon"):
     identity = "user" if scope == "shared" else os.environ["FLEET_DAEMON_GH_IDENTITY"]
+    breached = []
     gate = quota_gate(usage_dir, identity, lambda t: threshold_for(t)[0],
-                      stale_s=stale_s, reset_grace_s=reset_grace_s)
+                      stale_s=stale_s, reset_grace_s=reset_grace_s, breached=breached)
     detail = "; ".join(gate["reasons"]) or f"github[{identity}]"
     print(f"{gate['state']}:{detail}")
+    core = [s for s in breached if s["rateLimitType"] == "github_core"]
+    if core and os.environ.get("FLEET_USAGE_HANDOVER") == "1":
+        print(json.dumps(max(core, key=lambda s: s["observed_at"])))
     sys.exit(0)
 
 now = int(os.environ.get("FLEET_USAGE_NOW", time.time()))
@@ -2877,18 +2885,40 @@ PY
 # One-shot transition log for one gate scope: a line on open->closed and
 # one on closed->open, silence in between (GATE_CLOSED_LOGGED is the
 # per-scope latch). $1 = latch key, $2 = the gate status line, $3 = log
-# prefix, $4 = closed suffix, $5 = reopened suffix.
+# prefix, $4 = closed suffix, $5 = reopened suffix; the rest is a command run
+# once after each logged closure.
 log_gate_transition() {
     local key="$1" status="$2" prefix="$3" closed="$4" reopened="$5"
+    shift 5
     if [[ "$status" == closed:* ]]; then
         if [[ -z "${GATE_CLOSED_LOGGED[$key]:-}" ]]; then
             log "$prefix ${status}; $closed"
             GATE_CLOSED_LOGGED[$key]=1
+            (( $# == 0 )) || "$@"
         fi
     elif [[ -n "${GATE_CLOSED_LOGGED[$key]:-}" ]]; then
         log "$prefix re-opened (${status}); $reopened"
         unset "GATE_CLOSED_LOGGED[$key]"
     fi
+}
+
+CORE_ATTEMPTS_TIMEOUT_SECONDS="${FLEET_DISPATCHER_CORE_ATTEMPTS_TIMEOUT:-15}"
+# One line after a closure on the pane identity's measured core use: the
+# limiter's requests beside the gh attempts this host recorded in the same
+# window. Diagnostic only: a count that fails, outlasts its limit, or has no
+# `timeout` to bound it is logged as unavailable, and the tick goes on.
+# fleet-survey reads the last line starting `usage gate`; this must not.
+# $1 = the gate status line, $2 = the sample the evaluator handed over.
+log_pane_core_attempts() {
+    [[ "$1" == *"github_core[user] util="* ]] || return 0
+    local line=""
+    if [[ -n "$TIMEOUT_CMD" ]]; then
+        line=$(FLEET_GH_EVENT_ROOT="${FLEET_GH_EVENT_ROOT:-$STATE_DIR/gh-accounting}" \
+            "$TIMEOUT_CMD" "$CORE_ATTEMPTS_TIMEOUT_SECONDS" \
+            python3 "$FLEET_LIB_DIR/fleet_github.py" attempts "$2" \
+            </dev/null 2>/dev/null | tr -d '\r') || line=""
+    fi
+    log "github_core[user] budget: ${line:-the count of gh command attempts is unavailable}"
 }
 
 # The Claude-scope gate's transitions, for a mixed-runtime fleet whose
@@ -2948,16 +2978,22 @@ reserved_claude_model() {
 # Side effect: the one-shot transition log above.
 USAGE_ACCOUNT_RETEST_STATUS=""
 usage_gate_open() {
-    local status
+    local status sample=""
     USAGE_ACCOUNT_RETEST_STATUS=""
-    status=$(usage_gate_status shared) || status="closed:GitHub quota evaluator failed"
+    status=$(FLEET_USAGE_HANDOVER=1 usage_gate_status shared | tr -d '\r') \
+        || status="closed:GitHub quota evaluator failed"
+    if [[ "$status" == *$'\n'* ]]; then
+        sample="${status#*$'\n'}"
+        status="${status%%$'\n'*}"
+    fi
     if [[ "$status" == open* && "${FLEET_RUNTIMES:-claude}" != *codex* ]]; then
         status=$(usage_gate_status claude)
         if [[ "$status" == *" retest=available retest-record="* ]]; then
             USAGE_ACCOUNT_RETEST_STATUS="$status"
         fi
     fi
-    log_gate_transition fleet "$status" "usage gate" "deferring all dispatches" "resuming dispatch"
+    log_gate_transition fleet "$status" "usage gate" "deferring all dispatches" "resuming dispatch" \
+        log_pane_core_attempts "$status" "$sample"
     usage_gate_route_open "$status"
 }
 

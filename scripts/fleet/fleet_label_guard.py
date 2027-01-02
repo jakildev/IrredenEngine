@@ -111,7 +111,7 @@ def _guarded(names):
     return [name for name in names if _is_owner_label(name) or _is_hold_label(name)]
 
 
-def _parse(args, value_flags):
+def parse_flags(args, value_flags):
     """`(positionals, [(flag, value)])`, following pflag: `--flag value`,
     `--flag=value`, `-f value`, `-fvalue`, `-f=value`, combined short flags,
     and `--` ending the flags."""
@@ -167,7 +167,7 @@ def _label_values(value):
 
 def _item_names(rest):
     """The guarded labels a `gh pr|issue` call assigns or removes."""
-    positionals, flags = _parse(rest, ITEM_VALUE_FLAGS)
+    positionals, flags = parse_flags(rest, ITEM_VALUE_FLAGS)
     if positionals and positionals[0] in READ_VERBS:
         return []
     return _guarded(name for flag, value in flags if flag in LABEL_FLAGS
@@ -176,7 +176,7 @@ def _item_names(rest):
 
 def _catalog_names(rest):
     """The guarded labels a `gh label` call renames or deletes."""
-    positionals, flags = _parse(rest, ITEM_VALUE_FLAGS)
+    positionals, flags = parse_flags(rest, ITEM_VALUE_FLAGS)
     if not positionals or positionals[0] not in ("edit", "delete"):
         return []
     return _guarded(positionals[1:]
@@ -237,7 +237,7 @@ def _values_of(key, pairs, document):
     return bool(found or inside), found + [s for value in inside for s in _leaves(value)]
 
 
-def _route(endpoint):
+def endpoint_route(endpoint):
     """`(path segments, query pairs)` of an endpoint, decoded. gh takes a path
     or a full URL, and `api/v3` is the REST root of an Enterprise host."""
     path, _, query = endpoint.partition("#")[0].partition("?")
@@ -255,7 +255,7 @@ def _route(endpoint):
     return parts, parse_qsl(query, keep_blank_values=True)
 
 
-def _is_graphql(parts):
+def is_graphql(parts):
     return "/".join(parts).lower() in ("graphql", "api/graphql")
 
 
@@ -268,9 +268,9 @@ def _in_repository(parts):
 def _api_writes(rest, stdin):
     """The guarded labels a `gh api` call writes; `_Unread` when it writes
     labels it does not show."""
-    positionals, flags = _parse(rest, API_VALUE_FLAGS)
-    route, query = _route(positionals[0] if positionals else "")
-    if _is_graphql(route):
+    positionals, flags = parse_flags(rest, API_VALUE_FLAGS)
+    route, query = endpoint_route(positionals[0] if positionals else "")
+    if is_graphql(route):
         pairs, document = _payload(flags, query, stdin)
         text = "\n".join([*(part for pair in pairs for part in pair), *_leaves(document)])
         if re.search(r"\bmutation\b", text) and GRAPHQL_LABEL_WRITE.search(text):

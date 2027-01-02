@@ -100,8 +100,13 @@ def gate_seconds(name, default, *, digits_only=False):
 
 
 def quota_gate(usage_dir, identity, threshold_for=quota_threshold, *, now=None, stale_s=3600,
-               reset_grace_s=600):
-    """A refusal survives stale telemetry until its own reset plus grace."""
+               reset_grace_s=600, breached=None):
+    """A refusal survives stale telemetry until its own reset plus grace.
+
+    `breached`, a list, receives each sample that is at its threshold, typed by
+    the pool it was read for. The result is printed as it is by
+    `fleet-gate-status --json`, so samples stay out of it.
+    """
     now = time.time() if now is None else now
     reasons = []
     for pool in ("core", "graphql"):
@@ -126,6 +131,8 @@ def quota_gate(usage_dir, identity, threshold_for=quota_threshold, *, now=None, 
             fresh = True
             if utilization >= threshold_for(f"github_{pool}"):
                 reasons.append(f"github_{pool}[{identity}] util={utilization:.0%}")
+                if breached is not None:
+                    breached.append({**sample, "rateLimitType": f"github_{pool}"})
         if not fresh and not any(f"github_{pool}[" in reason for reason in reasons):
             reasons.append(f"github_{pool}[{identity}] missing or stale")
     return {"state": "closed" if reasons else "open", "identity": identity,
