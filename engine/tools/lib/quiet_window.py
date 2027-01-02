@@ -1069,6 +1069,28 @@ def lease_state(parkers: list[dict], quiet_seconds: float = math.inf) -> str:
     return "parked" if waits and all(row.get("state") == "parked" for row in parkers) else "busy"
 
 
+def check_coverage(tag: str, parkers: list[dict]) -> None:
+    """IncompletePoll where a live row of the lease `tag` has a coverage stamp that is no time."""
+    for row in parkers:
+        for key in ("covered_through", "quiet_since"):
+            try:
+                known = math.isfinite(float(row.get(key, 0)))
+            except (TypeError, ValueError, OverflowError):
+                known = False
+            if not known:
+                raise IncompletePoll(f"{tag} parker pid={row['pid']} {key} is not a time")
+
+
+def stale_parkers(lease: dict, since: float) -> list[int]:
+    """The pids of the lease's live parkers whose row says nothing of the time up to `since`.
+
+    Such a row can still read parked while its parker takes the sample that
+    will read busy. Each parker is asked: a fresh row of one says nothing of
+    what another has yet to publish.
+    """
+    return [row["pid"] for row in lease["parkers"] if float(row.get("covered_through", 0)) < since]
+
+
 def lease_rows(quiet_seconds: float = math.inf, *, admission: bool = False) -> list[dict]:
     """Every live lease with its rows and its state under `quiet_seconds`.
 
@@ -1097,6 +1119,8 @@ def lease_rows(quiet_seconds: float = math.inf, *, admission: bool = False) -> l
                 discard_lease(path, meta)
             continue
         parkers = live_parkers(path, meta, admission=admission)
+        if admission:
+            check_coverage(path.name, parkers)
         meta["state"] = lease_state(parkers, quiet_seconds)
         meta["parkers"] = parkers
         rows.append(meta)
@@ -2972,9 +2996,14 @@ def refusal_causes(record_id: str, record: dict) -> list[str]:
     except IncompletePoll as error:
         return [str(error)]
     for row in leases:
-        if row["state"] != "parked":
+        stale = stale_parkers(row, float(record["draining_at"]))
+        if row["state"] != "parked" or stale:
             age = int(now() - float(row["created_at"]))
-            causes.append(f"{row['tag']} pid={row['holder_pid']} state={row['state']} age={age}s")
+            cause = f"{row['tag']} pid={row['holder_pid']} state={row['state']} age={age}s"
+            if stale:
+                pids = ",".join(map(str, stale))
+                cause += f" no sample since the drain began from parker pid={pids}"
+            causes.append(cause)
     holder = holding_window(record_id, record)
     if holder:
         causes.append(holder)
@@ -3014,8 +3043,12 @@ def drain_window(record_id: str) -> int:
         try:
             leases = lease_rows(settle_quiet(record), admission=True)
             incomplete = None
-            parked = all(row["state"] == "parked" for row in leases)
-            if parked and enter_hold(record_id, leases, deadline):
+            # Work of the window before this one can still be in a sample that
+            # no row shows yet.
+            quiet = all(
+                row["state"] == "parked" and not stale_parkers(row, draining_at) for row in leases
+            )
+            if quiet and enter_hold(record_id, leases, deadline):
                 return 0
         except IncompletePoll as error:
             incomplete = str(error)

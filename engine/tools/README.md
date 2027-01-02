@@ -389,7 +389,12 @@ drain limit and settling rules unchanged.
   does not sample while no window is open. It can cost a hold: when something
   that was already running in that session wakes and works, the hold ends exit 76
   with the lease named. While a window is open, `ir-acquire --quiet-status`
-  reads leases by the same rule.
+  reads leases by the same rule. The barrier asks for more: every live row
+  must also cover the time up to the start of this window's drain. Until then
+  work from before the drain, such as the end of the previous window's
+  benchmark, can be in a sample that no row shows yet. A parker that publishes
+  no such sample, or a coverage stamp that is no time, refuses the window at
+  its deadline, and the refusal names the lease and the parker's pid.
 - A session parker outlives a read that fails. It ends when its lease is gone
   or carries another id, or when its dispatch ends, and tries anything it could
   not read, or read damaged, again at the next poll. A dispatch whose process it

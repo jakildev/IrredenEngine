@@ -1,11 +1,14 @@
-"""A session parker whose reads fail, for every read it makes.
+"""A session parker whose reads fail, for every read it makes, and a hold right after another.
 
 The subject is engine/tools/lib/quiet_window.py; `lib_quiet_faults` is its simulated host.
 """
 
+import contextlib
 import functools
+import io
 import itertools
 import os
+import re
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -465,6 +468,167 @@ class SessionFaults(QuietFaults):
                 self.assertEqual(bool(self.rows), bound)
                 self.assertGreaterEqual(self.ended_at, 1020.0)
                 self.assertLess(self.ended_at, 1023.0)
+
+
+class Handover(QuietFaults):
+    """A window that waits behind a held one, and begins its drain right after that one's release.
+
+    The parker samples whole seconds, so the sample of RELEASE is still being taken at DRAIN.
+    The first window's benchmark is a tree of its own, which its park's row names.
+    """
+
+    DRAIN = RELEASE + .65
+    REAPED = RELEASE + .05
+    DRAIN_SECONDS = 10
+    OTHER = 900
+
+    def setUp(self):
+        super().setUp()
+        meta = self.q.read_json(self.lease / LEASE)
+        self.other = self.q.parker_dir(self.lease, meta) / f"{self.OTHER}.json"
+
+    def write_other(self, **values):
+        """The row of a parker beside the session's, as it would publish it."""
+        self.q.atomic_json(self.other, {
+            "pid": self.OTHER, "start_time": 1, "state": "parked", "quiet_since": START, **values})
+
+    def reap(self, seconds):
+        """The benchmark ends, and its parent's total takes the CPU seconds it used."""
+        self.children.clear()
+        self.other.unlink()
+        self.work.append((self.clock, self.clock + .01, seconds / .01))
+
+    def drain_next(self, held_work):
+        args = self.parser.parse_args(["barrier", "next"])
+        said = io.StringIO()
+        with contextlib.redirect_stderr(said):
+            self.code = args.func(args)
+        self.said, self.answered_at = said.getvalue(), self.clock
+        record = self.q.read_json(self.q.RECORDS / "next" / RECORD)
+        self.phase = record["phase"]
+        if self.code:
+            self.run_cmd("refuse", "next")
+            return
+        self.began = record["barrier_at"]
+        self.work += [(self.began + begun, self.began + ended, 2) for begun, ended in held_work]
+        self.at(self.began + 10, lambda: self.end_hold("next"))
+
+    def hand_over(self, held_work=(), reaped=0.0):
+        """Both windows; the report of the second, None where it was refused."""
+        self.code = None
+        self.request()
+        self.at(BARRIER, self.hold)
+        self.children = {77: 8.0}
+        self.at(BARRIER, lambda: self.write_other(
+            measurement_root=77, covered_through=self.clock))
+        self.at(BARRIER + 10, lambda: self.request(
+            "next", phase="waiting", drain_seconds=self.DRAIN_SECONDS))
+        self.at(RELEASE, self.end_hold)
+        self.at(self.REAPED, lambda: self.reap(reaped))
+        self.at(self.DRAIN, lambda: self.beside(lambda: self.drain_next(held_work)))
+        self.at(1100.0, self.drop)
+        self.assertEqual(self.park(), 0)
+        self.assertEqual(self.reports[0], ["GUARDED"])
+        self.assertIsNotNone(self.code)
+        self.assertEqual(len(self.reports), 1 if self.code else 2)
+        return None if self.code else self.reports[1]
+
+    def busy_samples(self):
+        return [row["covered_through"] for row in self.rows
+                if row["state"] == "busy" and BARRIER < row["covered_through"] < BARRIER + 40]
+
+    def test_a_quiet_handover_is_guarded(self):
+        self.assertEqual(self.hand_over(), ["GUARDED"])
+
+    def test_work_before_the_drain_is_waited_out(self):
+        """Its own work, or the CPU of the first window's benchmark, counted once it is reaped."""
+        cases = {
+            "work": ([(RELEASE + .05, RELEASE + .45, 1)], 0.0),
+            "reaped": ([], 8.0),
+        }
+        for name, (work, reaped) in cases.items():
+            with self.fresh(name):
+                self.work += work
+                self.assertEqual(self.hand_over(reaped=reaped), ["GUARDED"])
+                busy = self.busy_samples()[0]
+                self.assertGreater(busy, self.DRAIN)
+                # The lease settles anew after that sample.
+                self.assertGreaterEqual(self.began, busy + 4)
+                self.assertLess(self.began, busy + 6)
+
+    def test_work_inside_the_hold_is_named(self):
+        """Whether or not the hold begins inside the sample that has the work."""
+        cases = {"straddling": ((.05, .3), 0.0), "later": ((3, 4), 0.0),
+                 "after a wait": ((.05, .3), 8.0)}
+        for name, (held, reaped) in cases.items():
+            with self.fresh(name):
+                report = self.hand_over([held], reaped)
+                self.assertEqual(report[:2], ["BREACH", "pane uncovered"])
+                found = [re.fullmatch(r"pane busy (\S+) (\d+\.\d+)-(\d+\.\d+)", line)
+                         for line in report[2:]]
+                self.assertTrue(found and all(found))
+                if name != "later":
+                    begun, ended = map(float, found[0].groups()[1:])
+                    self.assertLess(begun, self.began)
+                    self.assertGreater(ended, self.began)
+
+    # --- A row that does not show the time up to the drain ---
+
+    BEFORE, SHOWN = RELEASE + .2, 1034.3
+
+    def unshown(self):
+        """Each way a row can fail to vouch for the time before the drain."""
+        cases = {"stale": {"covered_through": self.BEFORE}, "absent": {}}
+        for value in ("soon", None, [], float("nan"), float("inf"), 10 ** 400):
+            cases[f"covered_through {str(value)[:9]}"] = {"covered_through": value}
+        cases["session"] = {"covered_through": "soon", "session": True}
+        cases["session quiet_since"] = {
+            "covered_through": self.BEFORE, "quiet_since": "soon", "session": True}
+        return cases
+
+    def check_refused(self, pid):
+        self.assertEqual((self.code, self.phase), (75, "draining"))
+        self.assertGreaterEqual(self.answered_at, self.DRAIN + self.DRAIN_SECONDS)
+        self.assertRegex(self.said, rf"QUIET-REFUSED pane .*pid={pid}\b")
+
+    def test_a_hold_waits_for_each_row_to_show_the_time_before_the_drain(self):
+        for name, row in self.unshown().items():
+            with self.fresh(name):
+                self.at(RELEASE + .3, lambda row=row: self.write_other(**row))
+                self.at(self.SHOWN, lambda: self.write_other(covered_through=self.clock))
+                self.assertEqual(self.hand_over(), ["GUARDED"])
+                self.assertGreaterEqual(self.began, self.SHOWN)
+                self.assertLess(self.began, self.SHOWN + .2)
+
+    def test_a_row_that_never_shows_it_refuses_the_hold(self):
+        for name, row in self.unshown().items():
+            with self.fresh(name):
+                self.at(RELEASE + .3, lambda row=row: self.write_other(**row))
+                self.assertIsNone(self.hand_over())
+                self.check_refused(self.OTHER)
+
+    def test_a_fresh_row_does_not_vouch_for_one_still_unpublished(self):
+        """The session's own sample is the late one; the other row is ahead of it."""
+        self.at(RELEASE + .3, lambda: self.write_other(covered_through=self.DRAIN + 50))
+        self.work.append((RELEASE + .05, RELEASE + .45, 1))
+        self.assertEqual(self.hand_over(), ["GUARDED"])
+        self.assertGreater(self.began, self.busy_samples()[0])
+
+    def test_a_row_that_is_not_written_shows_nothing(self):
+        """The session parker samples on, and its writes fail until `until`."""
+        for until in (self.SHOWN, 1200.0):
+            with self.fresh(until):
+                def publish(path, row, until=until):
+                    if not RELEASE + .1 < self.clock < until:
+                        self.publish(path, row)
+
+                with patch.object(self.q, "write_parker", publish):
+                    report = self.hand_over()
+                if until == self.SHOWN:
+                    self.assertEqual(report, ["GUARDED"])
+                    self.assertGreaterEqual(self.began, until)
+                else:
+                    self.check_refused(os.getpid())
 
 
 if __name__ == "__main__":
