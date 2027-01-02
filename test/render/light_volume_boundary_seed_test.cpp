@@ -16,6 +16,8 @@
 
 #include <gtest/gtest.h>
 
+#include "common/allocation_counter.hpp"
+
 #include <irreden/ir_entity.hpp>
 #include <irreden/render/components/component_canvas_light_volume.hpp>
 #include <irreden/render/components/component_light_blocker.hpp>
@@ -28,6 +30,7 @@
 #include <irreden/voxel/components/component_voxel_set.hpp>
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <utility>
@@ -94,6 +97,13 @@ class LightVolumeBoundarySeedTest : public testing::Test {
             C_WorldTransform{position, vec4(0.0f, 0.0f, 0.0f, 1.0f), vec3(1.0f)},
             C_LightSource{LightType::EMISSIVE, Color{255, 255, 255, 255}, 1.0f, radius}
         );
+    }
+
+    static IREntity::EntityId
+    makeChildLight(IREntity::EntityId canvas, vec3 position, std::uint8_t radius) {
+        const IREntity::EntityId light = makeLight(position, radius);
+        IREntity::setParent(light, canvas);
+        return light;
     }
 
     static IREntity::EntityId makeSpotLight(vec3 position, std::uint8_t radius) {
@@ -506,6 +516,125 @@ TEST_F(LightVolumeBoundarySeedTest, DomainRasterMatchesFullGridInsideAndZerosOut
 TEST_F(LightVolumeBoundarySeedTest, NoEligibleLocalLightProducesNoDomain) {
     const IREntity::EntityId canvas = IREntity::createEntity();
     EXPECT_FALSE(IRSystem::detail::lightOcclusionDomain(canvas, kGridOrigin).populated_);
+}
+
+namespace {
+
+struct DomainSample {
+    std::array<IRSystem::detail::LightOcclusionDomain, 2> domains_;
+    std::size_t allocations_ = 0;
+};
+
+// Alternates the two canvases, counting only the domain calls.
+DomainSample sampleAlternatingDomains(IREntity::EntityId first, IREntity::EntityId second) {
+    constexpr int kRounds = 4;
+    DomainSample sample;
+    const IRTest::AllocationCounter counter;
+    for (int round = 0; round < kRounds; ++round) {
+        sample.domains_[0] = IRSystem::detail::lightOcclusionDomain(first, kGridOrigin);
+        sample.domains_[1] = IRSystem::detail::lightOcclusionDomain(second, kGridOrigin);
+    }
+    sample.allocations_ = counter.allocations();
+    return sample;
+}
+
+void expectDomain(
+    const IRSystem::detail::LightOcclusionDomain &domain, const ivec3 &min, const ivec3 &max
+) {
+    EXPECT_TRUE(domain.populated_);
+    EXPECT_EQ(domain.min_, min);
+    EXPECT_EQ(domain.max_, max);
+}
+
+void expectFrame(IREntity::EntityId canvas, std::uint32_t eligible, int propagationIterations) {
+    const auto frame = IRSystem::detail::localLightFrame(canvas);
+    EXPECT_EQ(frame.eligible_, eligible);
+    EXPECT_EQ(frame.propagationIterations_, propagationIterations);
+}
+
+} // namespace
+
+TEST_F(LightVolumeBoundarySeedTest, DomainWithoutEligibleLightsAllocatesNothing) {
+    const IREntity::EntityId first = IREntity::createEntity();
+    const IREntity::EntityId second = IREntity::createEntity();
+    const IREntity::EntityId dark = makeChildLight(first, vec3(1.0f, 0.0f, 0.0f), 8);
+    IREntity::getComponent<C_LightSource>(dark).intensity_ = 0.0f;
+    (void)sampleAlternatingDomains(first, second);
+
+    const DomainSample sample = sampleAlternatingDomains(first, second);
+
+    EXPECT_EQ(sample.allocations_, 0u);
+    EXPECT_FALSE(sample.domains_[0].populated_);
+    EXPECT_FALSE(sample.domains_[1].populated_);
+}
+
+TEST_F(LightVolumeBoundarySeedTest, DomainOfAlternatingCanvasesAllocatesNothing) {
+    const IREntity::EntityId first = IREntity::createEntity();
+    const IREntity::EntityId second = IREntity::createEntity();
+    makeChildLight(first, vec3(1.0f, 0.0f, 0.0f), 8);
+    makeChildLight(second, vec3(10.0f, 0.0f, 0.0f), 8);
+    (void)sampleAlternatingDomains(first, second);
+
+    const DomainSample sample = sampleAlternatingDomains(first, second);
+
+    EXPECT_EQ(sample.allocations_, 0u);
+    expectFrame(first, 1u, 8);
+    expectFrame(second, 1u, 8);
+    expectDomain(sample.domains_[0], ivec3(-8, -9, -9), ivec3(10, 9, 9));
+    expectDomain(sample.domains_[1], ivec3(1, -9, -9), ivec3(19, 9, 9));
+}
+
+TEST_F(LightVolumeBoundarySeedTest, DomainUsesTheLargestRadiusOfLightsTheCanvasCanSee) {
+    const IREntity::EntityId first = IREntity::createEntity();
+    const IREntity::EntityId second = IREntity::createEntity();
+    // Unparented, so both canvases see it. Its archetype precedes the child
+    // lights', so the first canvas meets its larger radius second.
+    makeLight(vec3(20.0f, -5.0f, 0.0f), 4);
+    makeChildLight(first, vec3(1.0f, 2.0f, 3.0f), 16);
+    const IREntity::EntityId dark = makeChildLight(first, vec3(-40.0f), 32);
+    IREntity::getComponent<C_LightSource>(dark).intensity_ = 0.0f;
+    const IREntity::EntityId sun = makeChildLight(second, vec3(-40.0f), 32);
+    IREntity::getComponent<C_LightSource>(sun).type_ = LightType::DIRECTIONAL;
+
+    const DomainSample sample = sampleAlternatingDomains(first, second);
+
+    expectFrame(first, 2u, 16);
+    expectFrame(second, 1u, 4);
+    expectDomain(sample.domains_[0], ivec3(-16, -22, -17), ivec3(37, 19, 20));
+    expectDomain(sample.domains_[1], ivec3(15, -10, -5), ivec3(25, 0, 5));
+}
+
+TEST_F(LightVolumeBoundarySeedTest, DomainFollowsGraphChangesBetweenUpdates) {
+    const IREntity::EntityId first = IREntity::createEntity();
+    const IREntity::EntityId second = IREntity::createEntity();
+    const IREntity::EntityId moving = makeChildLight(first, vec3(1.0f, 0.0f, 0.0f), 8);
+    makeChildLight(second, vec3(10.0f, 0.0f, 0.0f), 16);
+    // Asserts on the first call after each edit: a repeat could hide a stale
+    // first answer.
+    const auto domainOf = [](IREntity::EntityId canvas) {
+        return IRSystem::detail::lightOcclusionDomain(canvas, kGridOrigin);
+    };
+    expectDomain(domainOf(first), ivec3(-8, -9, -9), ivec3(10, 9, 9));
+    expectDomain(domainOf(second), ivec3(-7, -17, -17), ivec3(27, 17, 17));
+
+    // Leaves the first canvas's light archetype in the graph with no rows.
+    IREntity::setParent(moving, second);
+    EXPECT_FALSE(domainOf(first).populated_);
+    expectDomain(domainOf(second), ivec3(-16, -17, -17), ivec3(27, 17, 17));
+    expectFrame(first, 0u, IRRender::kLightVolumePropagateIterations);
+    expectFrame(second, 2u, 16);
+
+    const IREntity::EntityId added = makeChildLight(first, vec3(5.0f, 0.0f, 0.0f), 4);
+    IREntity::setComponent(added, C_LightBlocker{});
+    expectDomain(domainOf(first), ivec3(0, -5, -5), ivec3(10, 5, 5));
+    expectDomain(domainOf(second), ivec3(-16, -17, -17), ivec3(27, 17, 17));
+    expectFrame(first, 1u, 4);
+    expectFrame(second, 2u, 16);
+
+    const DomainSample settled = sampleAlternatingDomains(first, second);
+    EXPECT_EQ(settled.allocations_, 0u);
+    expectDomain(settled.domains_[0], ivec3(0, -5, -5), ivec3(10, 5, 5));
+    expectDomain(settled.domains_[1], ivec3(-16, -17, -17), ivec3(27, 17, 17));
 }
 
 TEST_F(LightVolumeBoundarySeedTest, ChunkWalkMatchesWithCurrentStaleAndMixedWorldBounds) {
